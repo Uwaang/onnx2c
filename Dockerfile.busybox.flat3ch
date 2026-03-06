@@ -1,0 +1,31 @@
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        libprotobuf-dev \
+        musl-tools \
+        protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . /src
+
+RUN cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /tmp/build --target onnx2c -j"$(nproc)" \
+    && mkdir -p /out \
+    && /tmp/build/onnx2c /src/test/simple_networks/conv_3ch.onnx > /tmp/model_conv3ch.c \
+    && musl-gcc -O3 -static -s /src/demo/busybox_flat3ch/runner_flat3ch.c /tmp/model_conv3ch.c -lm -o /out/infer_flat3ch
+
+FROM busybox:1.37.0-musl
+
+WORKDIR /app
+COPY --from=builder /out/infer_flat3ch /app/infer_flat3ch
+COPY demo/busybox_flat3ch/sample_flat_5x5x3.bin /app/sample_flat_5x5x3.bin
+
+ENTRYPOINT ["/app/infer_flat3ch"]
+CMD ["/app/sample_flat_5x5x3.bin"]

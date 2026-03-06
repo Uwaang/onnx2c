@@ -1,0 +1,10 @@
+services:
+  flat3ch-busybox:
+    build:
+      context: .
+      dockerfile: Dockerfile.busybox.flat3ch
+    image: onnx2c-flat3ch-busybox:latest
+    container_name: onnx2c-flat3ch-busybox
+    volumes:
+      - ./demo/busybox_flat3ch:/inputs:ro
+    command: ["/inputs/sample_flat_5x5x3.bin"]
