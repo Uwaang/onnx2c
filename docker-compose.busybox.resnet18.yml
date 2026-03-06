@@ -1,0 +1,10 @@
+services:
+  resnet18-busybox:
+    build:
+      context: .
+      dockerfile: Dockerfile.busybox.resnet18
+    image: onnx2c-resnet18-busybox:latest
+    container_name: onnx2c-resnet18-busybox
+    volumes:
+      - ./demo/zoo_resnet:/inputs:ro
+    command: ["/inputs/sample_zeros_f32.bin"]

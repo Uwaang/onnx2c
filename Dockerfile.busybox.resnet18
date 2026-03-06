@@ -1,0 +1,31 @@
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        libprotobuf-dev \
+        musl-tools \
+        protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . /src
+
+RUN mkdir -p /out \
+    && cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /tmp/build --target onnx2c -j"$(nproc)" \
+    && /tmp/build/onnx2c -l 1 /src/demo/zoo_resnet/resnet18.onnx > /tmp/resnet18.c \
+    && musl-gcc -O2 -static -s /src/demo/zoo_resnet/runner_resnet18.c /tmp/resnet18.c -lm -o /out/resnet18_infer
+
+FROM busybox:1.37.0-musl
+
+WORKDIR /app
+COPY --from=builder /out/resnet18_infer /app/resnet18_infer
+COPY demo/zoo_resnet/sample_zeros_f32.bin /app/sample_zeros_f32.bin
+
+ENTRYPOINT ["/app/resnet18_infer"]
+CMD ["/app/sample_zeros_f32.bin"]
