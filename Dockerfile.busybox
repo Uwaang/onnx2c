@@ -1,0 +1,31 @@
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        libprotobuf-dev \
+        musl-tools \
+        protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . /src
+
+RUN cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /tmp/build --target onnx2c -j"$(nproc)" \
+    && mkdir -p /out \
+    && /tmp/build/onnx2c /src/test/mnist/model.onnx > /tmp/model.c \
+    && musl-gcc -O3 -static -s /src/demo/busybox_mnist/runner.c /tmp/model.c -lm -o /out/mnist_infer
+
+FROM busybox:1.37.0-musl
+
+WORKDIR /app
+COPY --from=builder /out/mnist_infer /app/mnist_infer
+COPY demo/busybox_mnist/sample_zero.pgm /app/sample_zero.pgm
+
+ENTRYPOINT ["/app/mnist_infer"]
+CMD ["/app/sample_zero.pgm"]

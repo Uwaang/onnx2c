@@ -1,0 +1,10 @@
+services:
+  mnist-busybox:
+    build:
+      context: .
+      dockerfile: Dockerfile.busybox
+    image: onnx2c-mnist-busybox:latest
+    container_name: onnx2c-mnist-busybox
+    volumes:
+      - ./demo/busybox_mnist:/images:ro
+    command: ["/images/sample_zero.pgm"]
