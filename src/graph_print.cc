@@ -14,16 +14,19 @@ using namespace toC;
 static bool should_emit_node_function(const Node* n)
 {
 	bool has_runtime_output = false;
+	bool has_io_output = false;
 	for (unsigned i = 0; i < n->get_number_of_outputs(); ++i) {
 		const Tensor* t = n->get_output_tensor(i);
 		if (t == nullptr || !t->is_used())
 			continue;
+		if (t->isIO)
+			has_io_output = true;
 		if (!t->initialize) {
 			has_runtime_output = true;
 			break;
 		}
 	}
-	return has_runtime_output;
+	return has_runtime_output || has_io_output;
 }
 
 void Graph::print_header(std::ostream& dst, const std::string& interface_func_name)
