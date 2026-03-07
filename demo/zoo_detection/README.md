@@ -86,3 +86,45 @@ The current BusyBox zero-input smoke test prints:
 num_dets=100
 #0 class=0 score=0.015392 box=[0.152994 0.000093 21.168150 12.129285]
 ```
+
+## Real Image Demo
+
+The BusyBox demo runner now expects a `640x640` binary PPM (`P6`) image and
+scales RGB bytes to `float32` in the `0..1` range before calling `entry(...)`.
+Class IDs are decoded using [coco80_labels.h](/D:/dev/onnx2c/demo/zoo_detection/coco80_labels.h).
+
+Prepare a PPM from a regular image:
+
+```powershell
+python .\demo\zoo_detection\prepare_ppm.py .\demo\zoo_resnet\sample_dog.jpg .\demo\zoo_detection\sample_dog_640.ppm
+```
+
+Run the BusyBox demo against that image:
+
+```powershell
+docker build -f .\Dockerfile.busybox.yolov6n -t onnx2c-yolov6n-busybox .
+docker run --rm -v "${PWD}\demo\zoo_detection:/data:ro" onnx2c-yolov6n-busybox /data/sample_dog_640.ppm 0.25
+```
+
+Notes:
+
+- `prepare_ppm.py` supports both `--mode direct` and `--mode letterbox`.
+- The current direct path is a simple resize to `640x640`.
+- The letterbox path preserves aspect ratio and pads with `114`.
+
+## Sample Comparison
+
+Three images were checked with the BusyBox runner at score threshold `0.25`.
+
+| Image | Direct resize | Letterbox |
+| --- | --- | --- |
+| `sample_dog.jpg` | `dog` `0.806` | `dog` `0.712`, extra `cat` false positive |
+| `bus.jpg` | 3 `person` + 1 `bus` | 1 `bus` + 3 `person` |
+| `zidane.jpg` | 2 `person` | 2 `person` |
+
+Practical takeaway:
+
+- For `sample_dog.jpg`, direct resize scored better.
+- For `bus.jpg`, letterbox produced the cleaner ordering because `bus` became the top detection.
+- For `zidane.jpg`, both worked.
+- There is no clear universal winner from these three samples alone.

@@ -5,4 +5,7 @@ demo/vendor/
 demo/zoo_detection/*.onnx
 demo/zoo_detection/*.pt
 demo/zoo_detection/*.log
+demo/zoo_detection/*.ppm
+demo/zoo_detection/*_det.png
+demo/zoo_detection/samples/
 !demo/zoo_detection/README.md
