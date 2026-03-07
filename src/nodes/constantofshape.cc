@@ -20,6 +20,8 @@ void ConstantOfShape::resolve(void)
 {
 	Tensor* input = get_input_tensor(0);
 	name_input(0, "input");
+	if (!input->isConst)
+		ERROR("ConstantOfShape currently requires constant input shape");
 
 	Tensor* t = new Tensor;
 	for (int i = 0; i < input->data_num_elem(); i++) {
@@ -31,6 +33,29 @@ void ConstantOfShape::resolve(void)
 		t->data_type = value->data_type;
 	else
 		t->data_type = onnx::TensorProto_DataType_FLOAT;
+
+	if (input->isConst) {
+		t->isConst = true;
+		t->initialize = true;
+		if (t->data_type == onnx::TensorProto_DataType_INT64) {
+			int64_t fill = value ? value->get_data_element(0) : 0;
+			int64_t* db = new int64_t[t->data_num_elem()];
+			for (int i = 0; i < t->data_num_elem(); i++)
+				db[i] = fill;
+			t->data_buffer = (void*)db;
+		}
+		else if (t->data_type == onnx::TensorProto_DataType_FLOAT) {
+			float fill = value ? value->get_data_element_float(0) : 0.0f;
+			float* db = new float[t->data_num_elem()];
+			for (int i = 0; i < t->data_num_elem(); i++)
+				db[i] = fill;
+			t->data_buffer = (void*)db;
+		}
+		else {
+			t->isConst = false;
+			t->initialize = false;
+		}
+	}
 	register_output(t, "output");
 }
 

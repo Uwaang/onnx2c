@@ -58,7 +58,7 @@ class Reshape : public Node {
 			ERROR("Incorrect input for node");
 
 		if (shape->isConst == false) {
-			ERROR("Reshaping to a run-time defined shape is not supported");
+			ERROR("Reshape node " << onnx_name << " uses a run-time defined shape, which is not supported");
 		}
 
 		if (allowzero != 0) {

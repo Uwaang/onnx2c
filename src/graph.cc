@@ -2,6 +2,8 @@
 #include "graph.h"
 #include "error.h"
 #include "nodes/graph_io.h"
+#include "nodes/identity.h"
+#include "nodes/squeeze.h"
 #include "onnx.pb.h"
 #include "options.h"
 
@@ -248,13 +250,67 @@ bool Graph::tryResolveNode(onnx::NodeProto& onnx_node)
 			return true;
 		}
 
-	Node* n = createNode(onnx_node);
+	Node* n = nullptr;
+	if (onnx_node.op_type() == "If") {
+		if (onnx_node.input_size() != 1)
+			ERROR("If node with unexpected number of inputs");
+		Tensor* condition = findTensorByName(onnx_node.input(0));
+		if (condition == nullptr)
+			return false;
+		if (!condition->isConst)
+			ERROR("If node " << onnx_node.name() << " requires a constant condition in this implementation");
+		bool cond_value = condition->get_data_element(0) != 0;
 
-	// TODO: add comment explaining what is going on here...
-	if (getNodeInputTensors(onnx_node, n) == false) {
-		LOG(TRACE) << "getNodeInputTensors() failed. Not adding node!" << std::endl;
-		delete n;
-		return false;
+		const onnx::GraphProto* branch = nullptr;
+		for (const auto& a : onnx_node.attribute()) {
+			if ((cond_value && a.name() == "then_branch") || (!cond_value && a.name() == "else_branch")) {
+				branch = &a.g();
+				break;
+			}
+		}
+		if (branch == nullptr)
+			ERROR("If node " << onnx_node.name() << " is missing the selected branch");
+
+		if (branch->node_size() == 1 && branch->node(0).op_type() == "Identity") {
+			n = new Identity;
+			Tensor* branch_input = findTensorByName(branch->node(0).input(0));
+			if (branch_input == nullptr)
+				return false;
+			n->register_input(branch_input, "");
+		}
+		else if (branch->node_size() == 2 &&
+		         branch->node(0).op_type() == "Constant" &&
+		         branch->node(1).op_type() == "Squeeze") {
+			n = new Squeeze;
+			Tensor* branch_input = findTensorByName(branch->node(1).input(0));
+			if (branch_input == nullptr)
+				return false;
+			n->register_input(branch_input, "");
+			const onnx::NodeProto& const_node = branch->node(0);
+			Tensor* axes_tensor = nullptr;
+			for (const auto& attr : const_node.attribute()) {
+				if (attr.name() == "value") {
+					axes_tensor = parse_attribute_tensor(attr);
+					break;
+				}
+			}
+			if (axes_tensor == nullptr)
+				ERROR("If node " << onnx_node.name() << " branch squeeze is missing constant axes");
+			n->register_input(axes_tensor, "");
+		}
+		else {
+			ERROR("If node " << onnx_node.name() << " uses an unsupported branch structure");
+		}
+	}
+	else {
+		n = createNode(onnx_node);
+
+		// TODO: add comment explaining what is going on here...
+		if (getNodeInputTensors(onnx_node, n) == false) {
+			LOG(TRACE) << "getNodeInputTensors() failed. Not adding node!" << std::endl;
+			delete n;
+			return false;
+		}
 	}
 
 	// ONNX allows (or at least some tools create) nodes without names.
@@ -283,7 +339,7 @@ bool Graph::tryResolveNode(onnx::NodeProto& onnx_node)
 	n->isResolved = false;
 
 	LOG(TRACE) << "  Parsing node attributes" << std::endl;
-	if (onnx_node.attribute_size() != 0)
+	if (onnx_node.op_type() != "If" && onnx_node.attribute_size() != 0)
 		n->parseAttributes(onnx_node);
 	LOG(TRACE) << "    (done parsing attributes)" << std::endl;
 
@@ -406,7 +462,6 @@ int64_t Graph::onnx_ir_version(void)
 #include "nodes/gemm.h"
 #include "nodes/globalaveragepool.h"
 #include "nodes/globalmaxpool.h"
-#include "nodes/identity.h"
 #include "nodes/instancenorm.h"
 #include "nodes/layernorm.h"
 #include "nodes/lrn.h"
@@ -414,6 +469,7 @@ int64_t Graph::onnx_ir_version(void)
 #include "nodes/matmul.h"
 #include "nodes/matmulinteger.h"
 #include "nodes/maxpool.h"
+#include "nodes/nonmaxsuppression.h"
 #include "nodes/pad.h"
 #include "nodes/qlinearelementwise.h"
 #include "nodes/qlinearmatmul.h"
@@ -429,7 +485,8 @@ int64_t Graph::onnx_ir_version(void)
 #include "nodes/slice.h"
 #include "nodes/softmax.h"
 #include "nodes/split.h"
-#include "nodes/squeeze.h"
+#include "nodes/tile.h"
+#include "nodes/topk.h"
 #include "nodes/transpose.h"
 #include "nodes/treeensembleclassifier.h"
 #include "nodes/unsqueeze.h"
@@ -506,6 +563,7 @@ Node* Graph::createNode(const onnx::NodeProto& onnx_node)
 	if (opName == "Mod") return new Elementwise_2("Mod");
 	if (opName == "Mul") return new Elementwise_2("Mul");
 	if (opName == "Neg") return new Elementwise("Neg");
+	if (opName == "NonMaxSuppression") return new NonMaxSuppression;
 	if (opName == "Not") return new Elementwise("Not");
 	if (opName == "Or") return new Elementwise_2("Or");
 	if (opName == "Pad") return new Pad;
@@ -554,6 +612,8 @@ Node* Graph::createNode(const onnx::NodeProto& onnx_node)
 	if (opName == "Transpose") return new Transpose;
 	if (opName == "TreeEnsembleClassifier") return new TreeEnsembleClassifier();
 	if (opName == "ThresholdedRelu") return new Elementwise("ThresholdedRelu");
+	if (opName == "Tile") return new Tile;
+	if (opName == "TopK") return new TopK;
 	if (opName == "Unsqueeze") return new Unsqueeze;
 	if (opName == "Upsample") return new Upsample;
 	if (opName == "Where") return new Where;

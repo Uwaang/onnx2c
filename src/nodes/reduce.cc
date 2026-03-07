@@ -13,17 +13,17 @@ void print_loop_closes_over_dims(std::ostream& dst, unsigned rank)
 	}
 }
 
-int Reduce::get_number_of_reduced_elements(void) const
+int Reduce::get_number_of_reduced_elements(const Tensor* input_tensor) const
 {
 	int reduced_size = 1;
 	if (norm_axes.empty()) {
-		for (size_t dim : input->data_dim) {
+		for (size_t dim : input_tensor->data_dim) {
 			reduced_size *= dim;
 		}
 	}
 	else {
 		for (size_t axis : norm_axes) {
-			reduced_size *= input->data_dim[axis];
+			reduced_size *= input_tensor->data_dim[axis];
 		}
 	}
 	return reduced_size;
@@ -44,13 +44,13 @@ void Reduce::parseAttributes(onnx::NodeProto& node)
 	}
 }
 
-std::string Reduce::print_and_return_o_iterator(std::ostream& dst) const
+std::string Reduce::print_and_return_o_iterator(std::ostream& dst, const Tensor* output_tensor) const
 {
 	std::string idx = "";
-	for (unsigned r = 0; r < output->rank(); r++) {
+	for (unsigned r = 0; r < output_tensor->rank(); r++) {
 		std::string lv = "i" + std::to_string(r);
 		INDT(r + 1) << "for (unsigned " << lv << " = 0; ";
-		dst << lv << "<" << output->data_dim[r] << "; ";
+		dst << lv << "<" << output_tensor->data_dim[r] << "; ";
 		dst << lv << "++) {" << std::endl;
 
 		if (norm_axes.empty()) {
@@ -66,15 +66,17 @@ std::string Reduce::print_and_return_o_iterator(std::ostream& dst) const
 	return idx;
 }
 
-std::pair<std::string, std::string> Reduce::print_and_return_io_iterator(std::ostream& dst) const
+std::pair<std::string, std::string> Reduce::print_and_return_io_iterator(
+    std::ostream& dst,
+    const Tensor* input_tensor) const
 {
 	std::string inp_idx = ""; // iterates also over input axis dimensions
 	std::string out_idx = ""; // will be skipped for the axis dimensions that should be reduced
 
-	for (unsigned r = 0; r < input->rank(); r++) {
+	for (unsigned r = 0; r < input_tensor->rank(); r++) {
 		std::string lv = "i" + std::to_string(r);
 		INDT(r + 1) << "for (unsigned " << lv << " = 0; ";
-		dst << lv << "<" << input->data_dim[r] << "; ";
+		dst << lv << "<" << input_tensor->data_dim[r] << "; ";
 		dst << lv << "++) {" << std::endl;
 
 		inp_idx += "[" + lv + "]";
@@ -232,7 +234,6 @@ void Reduce::resolve(void)
 void Reduce::print(std::ostream& dst) const
 {
 	const Tensor* input = get_input_tensor(0);
-	std::string type = input->data_type_str();
 
 	INDT_1 << "/* " << op_name << " */" << std::endl;
 	INDT_1 << "/* keepdims: " << keepdims << " */" << std::endl;
@@ -243,12 +244,12 @@ void Reduce::print(std::ostream& dst) const
 	INDT_1 << ") */" << std::endl;
 
 	/* iterating only over output values for initlaization purpose*/
-	std::string out_idx = print_and_return_o_iterator(dst);
+	std::string out_idx = print_and_return_o_iterator(dst, output);
 	INDT(output->rank() + 1) << "y" << out_idx << " = " << initial_value << ";" << std::endl;
 	print_loop_closes_over_dims(dst, output->rank());
 
 	/* actual operation e.g. product in case of ReduceProd*/
-	std::pair<std::string, std::string> index_pair = print_and_return_io_iterator(dst);
+	std::pair<std::string, std::string> index_pair = print_and_return_io_iterator(dst, input);
 	std::string inp_idx = index_pair.first;
 	out_idx = index_pair.second;
 	INDT(input->rank() + 1) << elemet_operation("y" + out_idx, "x" + inp_idx) << ";" << std::endl;
@@ -257,20 +258,20 @@ void Reduce::print(std::ostream& dst) const
 	/* Some derivates of Reduce require to iterate over the outputs in the end - or can it be all somehow merged?*/
 	if (op_name == "ReduceMean") {
 		INDT_1 << "/* ReduceMean: Divide by the number of elements (reduced axes) */" << std::endl;
-		int out_size = get_number_of_reduced_elements();
-		std::string out_idx = print_and_return_o_iterator(dst);
+		int out_size = get_number_of_reduced_elements(input);
+		std::string out_idx = print_and_return_o_iterator(dst, output);
 		INDT(output->rank() + 1) << "y" << out_idx << " /= " << out_size << ";" << std::endl;
 		print_loop_closes_over_dims(dst, output->rank());
 	}
 	if (op_name == "ReduceL2") {
 		INDT_1 << "/* ReduceL2: Sqrt of summed sqares*/" << std::endl;
-		std::string out_idx = print_and_return_o_iterator(dst);
+		std::string out_idx = print_and_return_o_iterator(dst, output);
 		INDT(output->rank() + 1) << "y" << out_idx << " = sqrt(y" << out_idx << ");" << std::endl;
 		print_loop_closes_over_dims(dst, output->rank());
 	}
 	if (op_name == "ReduceLogSum" || op_name == "ReduceLogSumExp") {
 		INDT_1 << "/* ReduceLogSum : log of reduced sum*/" << std::endl;
-		std::string out_idx = print_and_return_o_iterator(dst);
+		std::string out_idx = print_and_return_o_iterator(dst, output);
 		INDT(output->rank() + 1) << "y" << out_idx << " = " << math_func("log") << "(y" << out_idx << ");" << std::endl;
 		print_loop_closes_over_dims(dst, output->rank());
 	}

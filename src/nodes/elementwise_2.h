@@ -148,6 +148,32 @@ class Elementwise_2 : public Node {
 			t->data_type = onnx::TensorProto_DataType_BOOL;
 		else
 			t->data_type = A->data_type;
+
+		if (A->isConst && B->isConst &&
+		    A->data_type == onnx::TensorProto_DataType_INT64 &&
+		    B->data_type == onnx::TensorProto_DataType_INT64 &&
+		    output_is_bool) {
+			t->isConst = true;
+			t->initialize = true;
+			bool* db = new bool[t->data_num_elem()];
+			for (int i = 0; i < t->data_num_elem(); i++) {
+				int64_t a = A->get_data_element(A->data_num_elem() == 1 ? 0 : i);
+				int64_t b = B->get_data_element(B->data_num_elem() == 1 ? 0 : i);
+				if (op_name == "Equal")
+					db[i] = (a == b);
+				else if (op_name == "Greater")
+					db[i] = (a > b);
+				else if (op_name == "GreaterOrEqual")
+					db[i] = (a >= b);
+				else if (op_name == "Less")
+					db[i] = (a < b);
+				else if (op_name == "LessOrEqual")
+					db[i] = (a <= b);
+				else
+					db[i] = false;
+			}
+			t->data_buffer = (void*)db;
+		}
 		register_output(t, "C");
 
 		set_math_type(A->data_type);

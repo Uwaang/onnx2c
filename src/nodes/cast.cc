@@ -26,6 +26,9 @@ void Cast::resolve(void)
 		case onnx::TensorProto_DataType_INT32:
 			output_type = "int32_t";
 			break;
+		case onnx::TensorProto_DataType_INT64:
+			output_type = "int64_t";
+			break;
 		case onnx::TensorProto_DataType_FLOAT:
 			output_type = "float";
 			break;
@@ -33,7 +36,7 @@ void Cast::resolve(void)
 			output_type = "double";
 			break;
 		default:
-			ERROR("Unimplemented casting to requested type");
+			ERROR("Cast node " << onnx_name << " requests unsupported target type " << to);
 	}
 
 	Tensor* t = new Tensor;

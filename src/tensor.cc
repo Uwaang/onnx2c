@@ -569,6 +569,8 @@ bool Tensor::is_used(void) const
 int64_t Tensor::get_data_element(uint64_t i) const
 {
 	switch (data_type) {
+		case onnx::TensorProto_DataType_BOOL:
+			return ((bool*)data_buffer)[i];
 		case onnx::TensorProto_DataType_INT32:
 			return ((int32_t*)data_buffer)[i];
 		case onnx::TensorProto_DataType_INT64:

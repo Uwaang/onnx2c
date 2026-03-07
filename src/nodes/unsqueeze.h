@@ -109,6 +109,16 @@ class Unsqueeze : public Node {
 			}
 		}
 
+		if (data->isConst && data->data_type == onnx::TensorProto_DataType_INT64) {
+			t->isConst = true;
+			t->initialize = true;
+			int64_t* src = (int64_t*)data->data_buffer;
+			int64_t* db = new int64_t[data->data_num_elem()];
+			for (int i = 0; i < data->data_num_elem(); i++)
+				db[i] = src[i];
+			t->data_buffer = (void*)db;
+		}
+
 		register_output(t, "output");
 	}
 };

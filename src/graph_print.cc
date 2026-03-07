@@ -11,6 +11,21 @@
 
 using namespace toC;
 
+static bool should_emit_node_function(const Node* n)
+{
+	bool has_runtime_output = false;
+	for (unsigned i = 0; i < n->get_number_of_outputs(); ++i) {
+		const Tensor* t = n->get_output_tensor(i);
+		if (t == nullptr || !t->is_used())
+			continue;
+		if (!t->initialize) {
+			has_runtime_output = true;
+			break;
+		}
+	}
+	return has_runtime_output;
+}
+
 void Graph::print_header(std::ostream& dst, const std::string& interface_func_name)
 {
 	print_file_frontmatter(dst);
@@ -149,6 +164,8 @@ void Graph::print_functions(std::ostream& dst)
 		// handle meta-nodes separately
 		if (n->op_name == "graph_io")
 			continue;
+		if (!should_emit_node_function(n))
+			continue;
 		dst << "/*" << std::endl;
 		dst << " * Operand:           " << n->op_name << std::endl;
 		dst << " * Name in ONNX file: " << n->onnx_name << std::endl;
@@ -264,6 +281,8 @@ void Graph::print_interface_function(std::ostream& dst, bool definition, const s
 	for (auto n : nodes) {
 		// handle meta-nodes separately
 		if (n->op_name == "graph_io")
+			continue;
+		if (!should_emit_node_function(n))
 			continue;
 
 		dst << "\t" << n->c_name() << "( ";

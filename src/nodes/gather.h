@@ -46,6 +46,33 @@ class Gather : public Node {
 			t->data_dim.push_back(data->data_dim[i]);
 
 		t->data_type = data->data_type;
+
+		if (data->isConst && indices->isConst && data->data_type == onnx::TensorProto_DataType_INT64) {
+			t->isConst = true;
+			t->initialize = true;
+			int64_t* data_buf = (int64_t*)data->data_buffer;
+			int64_t* idx_buf = (int64_t*)indices->data_buffer;
+			int64_t* out_buf = new int64_t[t->data_num_elem()];
+
+			if (data->rank() == 1 && axis == 0) {
+				for (int i = 0; i < indices->data_num_elem(); i++) {
+					int64_t idx = idx_buf[i];
+					idx = idx < 0 ? data->data_dim[0] + idx : idx;
+					out_buf[i] = data_buf[idx];
+				}
+				t->data_buffer = (void*)out_buf;
+			}
+			else if (data->rank() == 1 && indices->rank() == 0 && axis == 0) {
+				int64_t idx = idx_buf[0];
+				idx = idx < 0 ? data->data_dim[0] + idx : idx;
+				out_buf[0] = data_buf[idx];
+				t->data_buffer = (void*)out_buf;
+			}
+			else {
+				delete[] out_buf;
+				t->isConst = false;
+			}
+		}
 		register_output(t, "Y");
 	}
 

@@ -95,6 +95,24 @@ class Concat : public Node {
 		rv->data_dim = dims;
 		rv->data_dim[axis] = output_axis_size;
 		rv->data_type = get_input_tensor(0)->data_type;
+
+		bool all_const = true;
+		for (size_t i = 0; i < get_number_of_inputs(); i++)
+			all_const = all_const && get_input_tensor(i)->isConst;
+		if (all_const && axis == 0 && dims.size() == 1 && rv->data_type == onnx::TensorProto_DataType_INT64) {
+			rv->isConst = true;
+			rv->initialize = true;
+			int64_t* db = new int64_t[output_axis_size];
+			size_t offset = 0;
+			for (size_t i = 0; i < get_number_of_inputs(); i++) {
+				const Tensor* in = get_input_tensor(i);
+				int64_t* in_data = (int64_t*)in->data_buffer;
+				for (int j = 0; j < in->data_num_elem(); j++)
+					db[offset + j] = in_data[j];
+				offset += in->data_num_elem();
+			}
+			rv->data_buffer = (void*)db;
+		}
 		register_output(rv, "concat_result");
 	}
 };

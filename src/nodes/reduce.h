@@ -30,11 +30,13 @@ class Reduce : public Node {
 
 	/* 	Function that calculates the number of elements that will be reduced
 	 based on norm_axes and input shape*/
-	int get_number_of_reduced_elements(void) const;
+	int get_number_of_reduced_elements(const Tensor* input_tensor) const;
 	/* Function that prints iterator over the output tensor for initilaization purpose*/
-	std::string print_and_return_o_iterator(std::ostream& dst) const;
+	std::string print_and_return_o_iterator(std::ostream& dst, const Tensor* output_tensor) const;
 	/* Function that prints iteraor and returns two index strings that can be used to index the I/O tensors */
-	std::pair<std::string, std::string> print_and_return_io_iterator(std::ostream& dst) const;
+	std::pair<std::string, std::string> print_and_return_io_iterator(
+	    std::ostream& dst,
+	    const Tensor* input_tensor) const;
 	/* Function that returns normalized axes as the axes argument can contain negative values */
 	std::vector<size_t> normalized_axes(const Tensor* t) const;
 };
