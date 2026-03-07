@@ -1,0 +1,30 @@
+FROM ubuntu:24.04 AS builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        cmake \
+        git \
+        libprotobuf-dev \
+        musl-tools \
+        protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+COPY . /src
+
+RUN test -f /src/demo/zoo_detection/yolov6n.onnx \
+    && cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release \
+    && cmake --build /tmp/build --target onnx2c -j"$(nproc)" \
+    && mkdir -p /out \
+    && /tmp/build/onnx2c /src/demo/zoo_detection/yolov6n.onnx > /tmp/yolov6n.c \
+    && musl-gcc -O2 -static -s /src/demo/zoo_detection/runner_yolov6n.c /tmp/yolov6n.c -lm -o /out/yolov6n_infer
+
+FROM busybox:1.37.0-musl
+
+WORKDIR /app
+COPY --from=builder /out/yolov6n_infer /app/yolov6n_infer
+
+ENTRYPOINT ["/app/yolov6n_infer"]

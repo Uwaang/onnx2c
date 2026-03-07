@@ -1,2 +1,8 @@
 build/
+build-*/
 demo/zoo_resnet/resnet18.c
+demo/vendor/
+demo/zoo_detection/*.onnx
+demo/zoo_detection/*.pt
+demo/zoo_detection/*.log
+!demo/zoo_detection/README.md

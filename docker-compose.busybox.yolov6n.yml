@@ -1,0 +1,7 @@
+services:
+  yolov6n-busybox:
+    build:
+      context: .
+      dockerfile: Dockerfile.busybox.yolov6n
+    image: onnx2c-yolov6n-busybox:latest
+    container_name: onnx2c-yolov6n-busybox
