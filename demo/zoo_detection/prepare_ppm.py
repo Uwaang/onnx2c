@@ -64,8 +64,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--mode",
         choices=("direct", "letterbox"),
-        default="direct",
-        help="Resize mode (default: direct)",
+        default="letterbox",
+        help="Resize mode (default: letterbox)",
     )
     parser.add_argument(
         "--pad-value",

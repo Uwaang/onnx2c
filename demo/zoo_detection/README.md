@@ -111,8 +111,8 @@ docker run --rm -v "${PWD}\demo\zoo_detection:/data:ro" onnx2c-yolov6n-busybox /
 
 Notes:
 
-- `prepare_ppm.py` supports both `--mode direct` and `--mode letterbox`.
-- The current direct path is a simple resize to `640x640`.
+- `prepare_ppm.py` defaults to `--mode letterbox`.
+- Use `--mode direct` only for comparison or debugging.
 - The letterbox path preserves aspect ratio and pads with `114`.
 
 ## Original Coordinate Visualization
