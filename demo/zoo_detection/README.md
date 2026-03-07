@@ -99,6 +99,9 @@ Prepare a PPM from a regular image:
 python .\demo\zoo_detection\prepare_ppm.py .\demo\zoo_resnet\sample_dog.jpg .\demo\zoo_detection\sample_dog_640.ppm
 ```
 
+This also writes a sidecar JSON file with the resize and padding metadata needed
+to map detections back to the original image coordinates.
+
 Run the BusyBox demo against that image:
 
 ```powershell
@@ -112,19 +115,40 @@ Notes:
 - The current direct path is a simple resize to `640x640`.
 - The letterbox path preserves aspect ratio and pads with `114`.
 
+## Original Coordinate Visualization
+
+Use [run_sample_suite.py](/D:/dev/onnx2c/demo/zoo_detection/run_sample_suite.py) to:
+
+1. download or reuse sample images
+2. prepare direct and letterbox PPM inputs
+3. run the BusyBox detector
+4. map detection boxes back to the original image coordinates
+5. save annotated original-resolution PNGs under `demo/zoo_detection/samples/`
+
+Example:
+
+```powershell
+python .\demo\zoo_detection\run_sample_suite.py --samples dog bus zidane hub_dog messi deeplab
+```
+
 ## Sample Comparison
 
-Three images were checked with the BusyBox runner at score threshold `0.25`.
+Six images were checked with the BusyBox runner at score threshold `0.25`.
 
 | Image | Direct resize | Letterbox |
 | --- | --- | --- |
 | `sample_dog.jpg` | `dog` `0.806` | `dog` `0.712`, extra `cat` false positive |
 | `bus.jpg` | 3 `person` + 1 `bus` | 1 `bus` + 3 `person` |
 | `zidane.jpg` | 2 `person` | 2 `person` |
+| `hub dog.jpg` | `dog` `0.806` | `dog` `0.712`, extra `cat` false positive |
+| `messi5.jpg` | `sports ball` first, then `person` | `person` first, then `sports ball` |
+| `deeplab1.png` | `person` + `sheep` detections | `person` + `sheep` detections |
 
 Practical takeaway:
 
 - For `sample_dog.jpg`, direct resize scored better.
 - For `bus.jpg`, letterbox produced the cleaner ordering because `bus` became the top detection.
-- For `zidane.jpg`, both worked.
-- There is no clear universal winner from these three samples alone.
+- For `zidane.jpg`, both worked and letterbox slightly increased person scores.
+- For `messi5.jpg`, letterbox improved ordering by moving `person` ahead of `sports ball`.
+- For `deeplab1.png`, both worked with only minor score differences.
+- There is still no clear universal winner from these six samples alone.
