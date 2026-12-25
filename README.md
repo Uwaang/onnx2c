@@ -88,6 +88,7 @@ Onnx2c has a few optimization passes that modify the generated output:
  - Tensor unionization to wrap intermediate tensors in unions to help the compiler re-use the heap memory.
  - Removing `Cast` nodes, by modifying their predecessor node's output tensor.
  - `im2col` optimization for convolution layers.
+ - Optional `elide_copies` removes internal Identity, Reshape, and Flatten copies when their input and output have identical type, shape and element order. External output buffers and shape-changing operations remain intact. Use `--optimizations=unionize,fold_casts,elide_copies`. It adds no generated runtime dependency. With ONNX and NumPy installed for testing, run `python test/test_elide_copies.py build/onnx2c` to verify output parity and benchmark the pass at O1, O2 and O3.
  - Optimization for AVR processors to put constants into instruction memory.
 
 #### Tensor Arena Memory

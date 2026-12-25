@@ -54,6 +54,7 @@ class Graph {
 
 	/* Optimization step: Fold Cast-nodes to their predecessor. */
 	void fold_casts(void);
+	void elide_copies(void);
 
 	/* Optimization step: Transform Conv-like nodes to MatMul using im2col. */
 	void im2col(void);

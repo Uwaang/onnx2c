@@ -31,6 +31,8 @@ int main(int argc, const char* argv[])
 	toC::Graph toCgraph(onnx_model);
 	if (options.opt_fold_casts)
 		toCgraph.fold_casts();
+	if (options.opt_elide_copies)
+		toCgraph.elide_copies();
 
 	if (options.opt_tensor_arena)
 		toCgraph.assign_tensor_memory_arena();
