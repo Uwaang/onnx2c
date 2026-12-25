@@ -81,6 +81,7 @@ void print_optimization_passes(void)
 	std::cout << " - 'memory_schedule' (default:off, requires tensor_arena)" << std::endl;
 	std::cout << " - 'fold_casts' (defaut:on)" << std::endl;
 	std::cout << " - 'im2col' (default:off)" << std::endl;
+	std::cout << " - 'clip_padding' (default:off)" << std::endl;
 	std::cout << " - 'none' (disable all optimization passes)" << std::endl;
 }
 
@@ -95,6 +96,7 @@ void store_optimization_passes(const std::string& opt)
 	options.opt_memory_schedule = false;
 	options.opt_fold_casts = false;
 	options.opt_im2col = false;
+	options.opt_clip_padding = false;
 	if (opt == "none") {
 		LOG(TRACE) << "Disabling all optimizations: " << opt << std::endl;
 		return;
@@ -127,6 +129,9 @@ void store_optimization_passes(const std::string& opt)
 		else if (item == "im2col") {
 			LOG(DEBUG) << "Enabling 'im2col' optimization pass" << std::endl;
 			options.opt_im2col = true;
+		}
+		else if (item == "clip_padding") {
+			options.opt_clip_padding = true;
 		}
 		else {
 			LOG(WARNING) << "Optimization pass " << item << " does not exist" << std::endl;

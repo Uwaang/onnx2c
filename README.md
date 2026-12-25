@@ -88,7 +88,10 @@ Onnx2c has a few optimization passes that modify the generated output:
  - Tensor unionization to wrap intermediate tensors in unions to help the compiler re-use the heap memory.
  - Removing `Cast` nodes, by modifying their predecessor node's output tensor.
  - `im2col` optimization for convolution layers.
+ - Optional `clip_padding`: bound convolution kernel loops to valid input coordinates before accumulation. Enable with `--optimizations=unionize,fold_casts,clip_padding`. It preserves the valid kernel positions and accumulation order, requires no target library, and leaves unsupported shapes on the original path. Performance depends on the compiler and convolution shape; benchmark with and without the option before deployment.
  - Optimization for AVR processors to put constants into instruction memory.
+
+To test clipped convolution code against the existing emitter and ONNX backend fixtures, build the `onnx2c` and `testgen` targets and run `bash test/run_clip_padding_tests.sh build`.
 
 #### Tensor Arena Memory
 Intermediate tensors use one compile-time arena planned from their lifetimes; no runtime allocator is used.

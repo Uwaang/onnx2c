@@ -10,6 +10,8 @@
 
 #pragma once
 #include "node.h"
+#include "options.h"
+#include <limits>
 namespace toC {
 
 class SpatialFilter : public Node {
@@ -230,6 +232,31 @@ class SpatialFilter : public Node {
 		else
 			INDT_1 << "for( uint32_t m=0; m<" << maps << "; m++) {" << std::endl;
 
+		// Clip kernel iteration ranges before entering the reduction loops.
+		// Keep the original emitter for unsupported/large index ranges and
+		// pooling; the opt-in path preserves convolution accumulation order.
+		bool clip = options.opt_clip_padding &&
+		    (op_name == "Conv" || op_name == "ConvInteger" || op_name == "QLinearConv");
+		std::vector<bool> clip_dim(n_data_dims, false);
+		if (clip) {
+			const int64_t limit = std::numeric_limits<int32_t>::max() / 4;
+			for (unsigned i = 0; i < n_data_dims; ++i) {
+				const int64_t input = get_X()->data_dim[2 + i];
+				const int64_t output = get_Y()->data_dim[2 + i];
+				const int64_t k = kernel_shape[i], d = dilations[i], st = strides[i], p = pads[i];
+				// Check sizes before multiplying, retaining signed 32-bit
+				// arithmetic in generated C on both 32- and 64-bit hosts.
+				if (input <= 0 || input > limit || output <= 0 || output > limit ||
+				    k <= 0 || k > limit || d <= 0 || d > limit ||
+				    st <= 0 || st > limit || p < 0 || p > limit ||
+				    k * d > limit || output * st > limit) {
+					clip = false;
+					break;
+				}
+				clip_dim[i] = p > 0 || -p + (output - 1) * st + (k - 1) * d >= input;
+			}
+		}
+
 		// loop over outputs and inputs
 		for (unsigned i = 0; i < n_data_dims; i++) {
 			std::string o_idx = "o" + std::to_string(i);
@@ -238,6 +265,19 @@ class SpatialFilter : public Node {
 			dst << i_idx << "=" << -pads[i] << "; ";
 			dst << o_idx << "<" << get_Y()->data_dim[2 + i] << "; ";
 			dst << o_idx << "++, " << i_idx << "+=" << strides[i] << ") {" << std::endl;
+			if (clip && clip_dim[i]) {
+				const auto n = std::to_string(i);
+				const auto input = get_X()->data_dim[2 + i];
+				const auto d = dilations[i];
+				const auto k = kernel_shape[i];
+				INDT_3 << "int32_t kb" << n << " = " << i_idx << " < 0 ? (-" << i_idx
+				       << " + " << d - 1 << ") / " << d << " : 0;" << std::endl;
+				INDT_3 << "int32_t ke" << n << " = " << k << ";" << std::endl;
+				INDT_3 << "if (" << i_idx << " >= " << input << ") ke" << n << " = 0;" << std::endl;
+				INDT_3 << "else if (" << i_idx << " + " << (k - 1) * d << " >= " << input
+				       << ") ke" << n << " = (" << input - 1 << " - " << i_idx << ") / "
+				       << d << " + 1;" << std::endl;
+			}
 		}
 
 		print_output_cell_init(dst, y_idx);
@@ -254,8 +294,15 @@ class SpatialFilter : public Node {
 			w_idx = "[m][c-(gi*g)]";
 		for (unsigned i = 0; i < n_data_dims; i++) {
 			std::string idx = "k" + std::to_string(i);
-			INDT_3 << "for( uint32_t " << idx << "=0; ";
-			dst << idx << "<" << kernel_shape[i] << "; ";
+			if (clip && clip_dim[i]) {
+				const auto n = std::to_string(i);
+				INDT_3 << "for( int32_t " << idx << "=kb" << n << "; ";
+				dst << idx << "<ke" << n << "; ";
+			}
+			else {
+				INDT_3 << "for( " << (clip ? "int32_t" : "uint32_t") << " " << idx << "=0; ";
+				dst << idx << "<" << kernel_shape[i] << "; ";
+			}
 			dst << idx << "++ ) {" << std::endl;
 			w_idx += "[" + idx + "]";
 		}
@@ -269,6 +316,9 @@ class SpatialFilter : public Node {
 			// We only emit checks if the `ii<n>` index can be out of bounds.
 			// For this we calculate the min and max possible values of ii<n>
 			// analogous to the generated loops.
+
+			if (clip)
+				continue;
 
 			int min_ii = -pads[i];
 			if (min_ii < 0)
