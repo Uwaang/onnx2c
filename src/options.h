@@ -21,7 +21,6 @@ struct onnx2c_opts {
 	bool opt_fold_casts = true;
 	int output_precision = 20;
 	bool opt_im2col = false;
-	bool opt_clip_padding = false;
 /*
  * logging levels are
  * cmd line     aixlog     Use
