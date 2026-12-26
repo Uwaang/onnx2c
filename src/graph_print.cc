@@ -224,6 +224,11 @@ void Graph::print_arena_storage_members(std::ostream& dst)
 
 void Graph::print_functions(std::ostream& dst)
 {
+	KernelRequirements req;
+	for (auto n : nodes)
+		n->add_kernel_requirements(req);
+	print_kernel_support_code(dst, req);
+
 	for (auto n : nodes) {
 		// handle meta-nodes separately
 		if (n->op_name == "graph_io")

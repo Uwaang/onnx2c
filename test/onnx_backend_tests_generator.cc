@@ -60,6 +60,15 @@ bool load_input_data(const std::string &filename, onnx::TensorProto &result)
 
 void apply_tensor_memory_strategy(Graph& graph, const std::string& strategy)
 {
+	const bool fast = strategy.find("fast") != std::string::npos;
+	options.opt_conv_interchange = strategy.find("conv_interchange") != std::string::npos;
+	options.opt_conv_pack = fast || strategy.find("conv_pack") != std::string::npos;
+	if (strategy.find("conv_winograd2") != std::string::npos) options.opt_conv_winograd = 2;
+	if (strategy.find("conv_winograd4") != std::string::npos) options.opt_conv_winograd = 4;
+	graph.select_conv_kernels();
+	if (fast || strategy.find("matmul") != std::string::npos)
+		graph.select_matmul_kernels();
+
 	if (strategy.find("tensor_arena") != std::string::npos) {
 		options.opt_memory_schedule = strategy.find("memory_schedule") != std::string::npos;
 		graph.assign_tensor_memory_arena();

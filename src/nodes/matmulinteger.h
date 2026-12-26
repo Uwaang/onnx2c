@@ -23,8 +23,17 @@ class MatMulInteger : public AbstractMatMul {
 	                               const std::string& a_idx,
 	                               const std::string& b_idx) const override
 	{
-		INDT_4 << y_idx << " += (" << a_idx << " - a_zero_point[0]) * ("
-		       << b_idx << " - b_zero_point[0]);" << std::endl;
+		INDT_4 << y_idx << " += " << a_operand(a_idx) << " * " << b_operand(b_idx) << ";" << std::endl;
+	}
+
+	// The zero points are optional
+	std::string a_operand(const std::string& a) const override
+	{
+		return get_number_of_inputs() > 2 ? "(" + a + " - a_zero_point[0])" : a;
+	}
+	std::string b_operand(const std::string& b) const override
+	{
+		return get_number_of_inputs() > 3 ? "(" + b + " - b_zero_point[0])" : b;
 	}
 
 	void resolve(void) override

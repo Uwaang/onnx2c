@@ -1,5 +1,6 @@
 #pragma once
 #include "error.h"
+#include "kernels/fast_kernels.h"
 #include "onnx.pb.h"
 #include "util.h"
 #include <string>
@@ -65,6 +66,9 @@ class Node {
 
 	/* Print the C implmementation of the operator */
 	virtual void print(std::ostream& destination) const = 0;
+
+	/* Tell which shared support code the function printed by print() uses. */
+	virtual void add_kernel_requirements(KernelRequirements& req) const {}
 
 	/* Print comma-separated list of function parameters.
 	 * Unused optional tensors skipped. e.g.:

@@ -89,7 +89,42 @@ Onnx2c has a few optimization passes that modify the generated output:
  - Removing `Cast` nodes, by modifying their predecessor node's output tensor.
  - `im2col` optimization for convolution layers.
  - Optional `elide_copies` removes internal Identity, Reshape, and Flatten copies when their input and output have identical type, shape and element order. External output buffers and shape-changing operations remain intact. Use `--optimizations=unionize,fold_casts,elide_copies`. It adds no generated runtime dependency. With ONNX and NumPy installed for testing, run `python test/test_elide_copies.py build/onnx2c` to verify output parity and benchmark the pass at O1, O2 and O3.
+ - `fast`: replaces convolutions and matrix multiplications with optimized kernels. See below.
  - Optimization for AVR processors to put constants into instruction memory.
+
+#### Fast kernels
+
+`--optimizations=fast` enables the passes below, except for Winograd, along with `elide_copies`, `fold_casts` and `unionize`.
+Use `fast,tensor_arena` to combine it with the tensor arena. The passes can also be enabled one by one.
+
+ - `conv_interchange` reorders the loops of `Conv`, `ConvInteger` and `QLinearConv` so that C compilers can vectorize them without `-ffast-math`. Plain C, no extra memory. Compile with `-O3`: at `-O2` GCC does not vectorize these loops.
+ - `conv_pack` does `Conv` and `QLinearConv` as blocked matrix multiplications, with the constant weights reordered by onnx2c. Convolutions this does not suit (depthwise, 3D, non-constant weights) are done as in `conv_interchange`.
+ - `matmul` does the same for `MatMul` and `Gemm`, and reorders the loops of the integer matrix multiplications.
+ - `conv_winograd2` and `conv_winograd4` use the Winograd algorithm with 2x2 and 4x4 output tiles for 3x3 convolutions with stride 1. Add to `fast`, e.g. `fast,conv_winograd2`. Fewer multiplications, but the transformed weights take 1.8x or 4x the space and more work memory is needed. (`conv_winograd4` uses 2x2 tiles if the output is small).
+
+All but the Winograd kernels add up the products for each output in the same order as the reference code does. The results are bit-exact, unless the C compiler combines multiplications and additions differently (GCC does this on targets with FMA instructions; `-ffp-contract=off` prevents it).
+
+The kernels select SIMD instructions when the generated code is compiled: NEON (32-bit ARM needs e.g. `-mfpu=neon`), SSE2, AVX, AVX2 or AVX-512, according to the options given to the C compiler. Otherwise, or if `ONNX2C_NO_SIMD` is defined, they are plain C. Convolutions run in `ONNX2C_THREADS` threads (default 4) if the code is compiled with OpenMP.
+
+Work memory is a static buffer shared by all nodes, one for each thread. E.g. for ResNet18 it is 12 kB on 32-bit ARM with NEON.
+
+ResNet18 (1x3x224x224, float), single thread on a 2.3GHz Xeon, GCC 13 `-O3`:
+
+| `--optimizations`               | SSE2    | `-mavx2 -mfma` | `-march=native` (AVX-512) |
+|:--------------------------------|--------:|--------:|--------:|
+| `unionize,fold_casts` (default) | 1679 ms | 2517 ms | 2517 ms |
+| + `conv_interchange`            |  273 ms |  249 ms |  252 ms |
+| `fast`                          |  121 ms |   40 ms |   31 ms |
+| `fast,conv_winograd2`           |   79 ms |   28 ms |   24 ms |
+| `fast,conv_winograd4`           |   66 ms |   24 ms |   20 ms |
+
+No measurements on ARM hardware have been made yet.
+
+`python test/test_fast_kernels.py build/onnx2c` compares the kernels to the reference code with random models. Use the environment variables `CC`, `CFLAGS` and `RUN` to test with a cross compiler and an emulator.
+
+#### Large models
+
+Compiling large initializers takes long and needs a lot of memory. With `--weights-bin=weights`, the initialized tensors are written to `weights.bin`, and `weights.S` that includes it. Compile and link the latter along with the generated C file. Needs a GNU compatible assembler and a little-endian ELF target.
 
 #### Tensor Arena Memory
 Intermediate tensors use one compile-time arena planned from their lifetimes; no runtime allocator is used.

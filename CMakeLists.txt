@@ -35,6 +35,8 @@ add_library(onnx2c_lib STATIC
 	src/optimization_passes/fold_casts.cpp
 	src/optimization_passes/elide_copies.cpp
 	src/optimization_passes/im2col.cpp
+	src/optimization_passes/select_kernels.cpp
+	src/kernels/fast_kernels.cc
 	src/optimization_passes/tensor_lifetime.cpp
 	src/optimization_passes/tensor_arena_planner.cpp
 	src/optimization_passes/unionize_tensors.cpp

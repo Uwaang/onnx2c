@@ -7,6 +7,9 @@
  * C need not be of size A*B, but must be
  * 'unidirectionally broadcastable' to A*B.
  */
+#pragma once
+#include "node.h"
+
 namespace toC {
 
 class Gemm : public Node {
@@ -23,6 +26,9 @@ class Gemm : public Node {
 	float beta;
 	int transA; // boolean for 'do the tranpose'
 	int transB;
+
+	// Set by the Graph::select_matmul_kernels() pass. Requires transB==0
+	bool fast = false;
 
 	/* Parse attributes, if this node has them. */
 	virtual void parseAttributes(onnx::NodeProto& node) override
@@ -132,6 +138,19 @@ class Gemm : public Node {
 
 		// Now genereate the calculation source code
 
+		if (fast) {
+			print_scratch_pointer(dst, matmul_scratch_per_lane, matmul_scratch_fixed);
+			INDT_1 << "o2c_matmul((const float*)A, " << (transA ? 1 : K) << ", " << (transA ? M : 1) << ", (const float*)B, (float*)Y, M, K, N, o2c_scratch);" << std::endl;
+			INDT_1 << "for( uint32_t r=0; r<M; r++ )" << std::endl;
+			INDT_2 << "for( uint32_t c=0; c<N; c++ ) {" << std::endl;
+			INDT_3 << type << " tmp = Y[r][c] * alpha;" << std::endl;
+			if (C)
+				INDT_3 << "tmp += C_" << C_idx << " * beta;" << std::endl;
+			INDT_3 << "Y[r][c] = tmp;" << std::endl;
+			INDT_1 << "}" << std::endl;
+			return;
+		}
+
 		// Loop output rows, columns
 		INDT_1 << "for( uint32_t r=0; r<M; r++ )" << std::endl;
 		INDT_2 << "for( uint32_t c=0; c<N; c++ ) {" << std::endl;
@@ -153,6 +172,14 @@ class Gemm : public Node {
 		INDT_3 << "Y[r][c] = tmp;" << std::endl;
 
 		INDT_1 << "}" << std::endl;
+	}
+
+	virtual void add_kernel_requirements(KernelRequirements& req) const override
+	{
+		if (fast) {
+			req.matmul = true;
+			req.require_scratch(matmul_scratch_per_lane, matmul_scratch_fixed);
+		}
 	}
 
 	/* Assign input tensors, resolve output tensor shapes, allocate output tensors */

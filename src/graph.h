@@ -57,6 +57,11 @@ class Graph {
 	void fold_casts(void);
 	void elide_copies(void);
 
+	/* Optimization step: select faster implementations for Conv-like nodes. */
+	void select_conv_kernels(void);
+	/* Optimization step: select faster implementations for MatMul-like nodes. */
+	void select_matmul_kernels(void);
+
 	/* Optimization step: Transform Conv-like nodes to MatMul using im2col. */
 	void im2col(void);
 
@@ -110,6 +115,9 @@ class Graph {
 	}
 
 	Tensor* findTensor(const std::string& name) const;
+	/* Replace a constant input of a node with a copy that has its data in another layout.
+	 * The original is dropped from the output if nothing else uses it. */
+	Tensor* replace_constant(Node* node, Tensor* old, const std::string& suffix, onnx::TensorProto_DataType type, const std::vector<int>& dims);
 	ArenaPlan build_union_baseline_arena_plan(const std::vector<TensorLifetime>& lifetimes) const;
 	void log_tensor_memory_metrics(void) const;
 	void schedule_nodes_for_memory();

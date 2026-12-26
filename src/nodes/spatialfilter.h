@@ -9,7 +9,9 @@
  */
 
 #pragma once
+#include "kernels/fast_kernels.h"
 #include "node.h"
+#include <algorithm>
 namespace toC {
 
 class SpatialFilter : public Node {
@@ -28,6 +30,16 @@ class SpatialFilter : public Node {
 	int group;
 	std::vector<int64_t> pads;
 	std::vector<int64_t> strides;
+
+	/* Implementation to generate. Set by the Graph::select_conv_kernels() pass. */
+	enum Kernel {
+		Reference,   // loops as in the ONNX specification
+		Interchange, // innermost loop over the output row
+		Packed,      // blocked matrix multiplication, constant weights reordered
+		Winograd2,   // Winograd F(2x2,3x3)
+		Winograd4    // Winograd F(4x4,3x3)
+	};
+	Kernel kernel = Reference;
 
 	virtual const Tensor* get_X(void) const { return get_input_tensor(0); }
 	virtual const Tensor* get_W(void) const
@@ -194,6 +206,180 @@ class SpatialFilter : public Node {
 	virtual void print_output_cell_init(std::ostream& dst, const std::string& y_idx = "") const = 0;
 	virtual void print_output_cell_calc(std::ostream& dst, const std::string& x_idx = "", const std::string& w_idx = "", const std::string& y_idx = "") const = 0;
 	virtual void print_output_cell_finalize(std::ostream& dst, const std::string& y_idx = "") const = 0;
+
+	/* Expressions needed to print the loops of a convolution in the interchanged order. */
+	struct RowExpressions {
+		std::string row_type;     // type of the accumulators
+		bool separate_row;        // accumulate to a temporary, not directly to the output
+		std::string init;         // initial value of the accumulator
+		std::string weight_type;  // type to use for a weight
+		std::string w_zero;       // expression to subtract from the weight, or ""
+		std::string x_zero;       // expression to subtract from the input, or ""
+		std::string product_cast; // cast needed for x before the multiplication, or ""
+	};
+
+	/* Print the convolution so that one weight at a time is multiplied with all the inputs that
+	 * it needs to for one row of output. There is no reduction in the innermost
+	 * loop, so C compilers can vectorize it also without -ffast-math. Out-of-input
+	 * accesses are handled by the loop bounds.
+	 * The order of additions to each output cell is that of print_loop_with_padding_checks(). */
+	void print_interchanged_loops(std::ostream& dst, const RowExpressions& ex) const
+	{
+		const unsigned last = get_numDataDim() - 1;
+		const int channels = get_X()->data_dim[1], maps = get_Y()->data_dim[1];
+		const int gi = channels / group, go = maps / group;
+		const int row_len = get_Y()->data_dim[2 + last];
+		auto x_dim = [this](unsigned i) { return get_X()->data_dim[2 + i]; };
+		auto y_dim = [this](unsigned i) { return get_Y()->data_dim[2 + i]; };
+		auto reads_before = [this](unsigned i) { return pads[i] > 0; };
+		auto reads_after = [&](unsigned i) {
+			return -pads[i] + (y_dim(i) - 1) * strides[i] + (kernel_shape[i] - 1) * dilations[i] >= x_dim(i);
+		};
+
+		std::string x_idx = "[b][c]", y_idx = "[b][m]";
+		std::string w_idx = group == 1 ? "[m][c]" : "[m][c-c0]";
+		for (unsigned i = 0; i < last; i++) {
+			std::string n = std::to_string(i);
+			x_idx += "[ii" + n + "]";
+			y_idx += "[o" + n + "]";
+			w_idx += "[k" + n + "]";
+		}
+
+		/* Calculating an entire output channel for each weight has less overhead than doing it one
+		 * row at a time. But this makes sense only if the channel stays in the L1 cache. */
+		const size_t channel_bytes = get_Y()->data_num_elem() / maps / get_Y()->data_dim[0] * (size_t)get_Y()->data_elem_size();
+		const bool row_at_a_time = ex.separate_row || channel_bytes > 16 * 1024;
+
+		auto output_loops_begin = [&]() {
+			for (unsigned i = 0; i < last; i++)
+				INDT_2 << "for( int32_t o" << i << "=0; o" << i << "<" << y_dim(i) << "; o" << i << "++ ) {" << std::endl;
+		};
+		auto output_loops_end = [&]() {
+			for (unsigned i = 0; i < last; i++)
+				INDT_2 << "} /* o" << i << " */" << std::endl;
+		};
+		auto initialize_row = [&]() {
+			INDT_3 << ex.row_type << "* O2C_RESTRICT row = " << (ex.separate_row ? "row_buffer" : "y" + y_idx) << ";" << std::endl;
+			INDT_3 << "for( int32_t o=0; o<" << row_len << "; o++ )" << std::endl;
+			INDT_4 << "row[o] = " << ex.init << ";" << std::endl;
+		};
+		auto input_index = [&](unsigned i) {
+			INDT_4 << "const int32_t ii" << i << " = o" << i << " * " << strides[i] << " + k" << i << " * " << dilations[i] << " - " << pads[i] << ";" << std::endl;
+			if (reads_before(i))
+				INDT_4 << "if( ii" << i << " < 0 ) continue;" << std::endl;
+			if (reads_after(i))
+				INDT_4 << "if( ii" << i << " >= " << x_dim(i) << " ) continue;" << std::endl;
+		};
+
+		INDT_1 << "for( uint32_t b=0; b<" << get_X()->data_dim[0] << "; b++ ) {" << std::endl;
+		INDT_1 << "for( uint32_t m=0; m<" << maps << "; m++ ) {" << std::endl;
+		if (group != 1)
+			INDT_2 << "const uint32_t c0 = m / " << go << " * " << gi << ";" << std::endl;
+		output_loops_begin();
+		initialize_row();
+		if (!row_at_a_time)
+			output_loops_end();
+
+		if (group == 1)
+			INDT_3 << "for( uint32_t c=0; c<" << channels << "; c++ ) {" << std::endl;
+		else
+			INDT_3 << "for( uint32_t c=c0; c<c0+" << gi << "; c++ ) {" << std::endl;
+		for (unsigned i = 0; i < last; i++) {
+			INDT_3 << "for( int32_t k" << i << "=0; k" << i << "<" << kernel_shape[i] << "; k" << i << "++ ) {" << std::endl;
+			if (row_at_a_time)
+				input_index(i);
+		}
+		const int st = strides[last];
+		INDT_3 << "for( int32_t k=0; k<" << kernel_shape[last] << "; k++ ) {" << std::endl;
+		INDT_4 << "const " << ex.weight_type << " v = w" << w_idx << "[k]" << (ex.w_zero == "" ? "" : " - " + ex.w_zero) << ";" << std::endl;
+		INDT_4 << "const int32_t offs = k * " << dilations[last] << " - " << pads[last] << ";" << std::endl;
+		std::string begin = "0", end = std::to_string(row_len);
+		if (reads_before(last)) {
+			INDT_4 << "const int32_t begin = offs < 0 ? (" << st - 1 << " - offs) / " << st << " : 0;" << std::endl;
+			begin = "begin";
+		}
+		if (reads_after(last)) {
+			INDT_4 << "const int32_t avail = " << x_dim(last) << " > offs ? (" << x_dim(last) + st - 1 << " - offs) / " << st << " : 0;" << std::endl;
+			INDT_4 << "const int32_t end = avail < " << row_len << " ? avail : " << row_len << ";" << std::endl;
+			end = "end";
+		}
+		if (!row_at_a_time) {
+			output_loops_begin();
+			for (unsigned i = 0; i < last; i++)
+				input_index(i);
+			INDT_4 << ex.row_type << "* O2C_RESTRICT row = y" << y_idx << ";" << std::endl;
+		}
+		std::string x = "xr[o" + (st == 1 ? "" : " * " + std::to_string(st)) + " + offs]";
+		if (ex.x_zero != "")
+			x = "(" + x + " - " + ex.x_zero + ")";
+		INDT_4 << "const " << get_X()->data_type_str() << "* O2C_RESTRICT xr = x" << x_idx << ";" << std::endl;
+		INDT_4 << "for( int32_t o=" << begin << "; o<" << end << "; o++ )" << std::endl;
+		INDT_4 << "\trow[o] += " << ex.product_cast << x << " * v;" << std::endl;
+		if (!row_at_a_time)
+			output_loops_end();
+		INDT_3 << "} /* k */" << std::endl;
+		for (unsigned i = 0; i < last; i++)
+			INDT_3 << "} /* k" << i << " */" << std::endl;
+		INDT_3 << "} /* c */" << std::endl;
+		if (ex.separate_row) {
+			INDT_3 << "for( int32_t o=0; o<" << row_len << "; o++ ) {" << std::endl;
+			print_output_cell_finalize(dst, y_idx + "[o]");
+			INDT_3 << "}" << std::endl;
+		}
+		if (row_at_a_time)
+			output_loops_end();
+		INDT_1 << "} /* m */" << std::endl;
+		INDT_1 << "} /* b */" << std::endl;
+	}
+
+	/* Number of weights per output channel processed in one go. */
+	int packing_depth(void) const
+	{
+		int64_t depth = get_X()->data_dim[1] / group;
+		for (int64_t k : kernel_shape)
+			depth *= k;
+		depth += depth % 2;
+		return std::min<int64_t>(depth, kernel_max_depth);
+	}
+	/* Bytes of work memory needed for each output position calculated in parallel. */
+	size_t scratch_per_lane(void) const
+	{
+		const size_t maps = get_Y()->data_dim[1] / group;
+		const size_t maps_padded = (maps + kernel_rows - 1) / kernel_rows * kernel_rows;
+		if (kernel == Winograd2 || kernel == Winograd4) {
+			const size_t elements = kernel == Winograd2 ? 16 : 36;
+			return sizeof(float) * elements * (1 + get_X()->data_dim[1] + maps_padded);
+		}
+		if (op_name == "QLinearConv")
+			return sizeof(int32_t) * maps_padded + sizeof(int16_t) * packing_depth();
+		return sizeof(float) * packing_depth();
+	}
+
+	/* Print the parameter struct for the kernels in kernels/fast_kernels.cc, and start of the
+	 * loops over batches and groups. 1D convolutions are handled as 2D with height 1. */
+	void print_kernel_call_begin(std::ostream& dst) const
+	{
+		const unsigned nd = get_numDataDim();
+		auto pair = [nd](auto values, int first) {
+			return (nd == 2 ? std::to_string(values[0]) : std::to_string(first)) + ", " + std::to_string(values[nd - 1]);
+		};
+		std::vector<int> x_dim(get_X()->data_dim.begin() + 2, get_X()->data_dim.end());
+		std::vector<int> y_dim(get_Y()->data_dim.begin() + 2, get_Y()->data_dim.end());
+		print_scratch_pointer(dst, scratch_per_lane(), 0);
+		INDT_1 << "static const o2c_conv a = {" << std::endl;
+		INDT_2 << get_X()->data_dim[1] / group << ", " << pair(x_dim, 1) << ", " << get_Y()->data_dim[1] / group << ", " << pair(y_dim, 1) << "," << std::endl;
+		INDT_2 << pair(kernel_shape, 1) << ", " << pair(strides, 1) << ", " << pair(pads, 0) << ", " << pair(dilations, 1) << "," << std::endl;
+		INDT_2 << packing_depth() << ", O2C_SCRATCH_SIZE(" << scratch_per_lane() << ", 0)" << std::endl;
+		INDT_1 << "};" << std::endl;
+		INDT_1 << "for( uint32_t b=0; b<" << get_X()->data_dim[0] << "; b++ )" << std::endl;
+		INDT_1 << "for( uint32_t g=0; g<" << group << "; g++ )" << std::endl;
+	}
+
+	/* Pointers to the start of the group g. */
+	std::string group_pointer(const std::string& name, const std::string& type, const Tensor* t) const
+	{
+		return "(" + type + "*)" + name + "[b][g * " + std::to_string(t->data_dim[1] / group) + "]";
+	}
 
 	void print_loop_with_padding_checks(std::ostream& dst) const
 	{

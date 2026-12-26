@@ -32,6 +32,11 @@ class QLinearMatMul : public AbstractMatMul {
 		       << "((int32_t)" << b_idx << " - (int32_t) b_zero_point[0]);" << std::endl;
 	}
 
+	std::string accumulator_type() const override { return "int32_t"; }
+	bool separate_accumulator() const override { return true; }
+	std::string a_operand(const std::string& a) const override { return "((int32_t)" + a + " - (int32_t) a_zero_point[0])"; }
+	std::string b_operand(const std::string& b) const override { return "((int32_t)" + b + " - (int32_t) b_zero_point[0])"; }
+
 	void print_finalize(std::ostream& dst, const std::string& y_idx) const override
 	{
 		std::string float_dtype = get_input_tensor(1)->data_type_str();

@@ -35,6 +35,9 @@ int main(int argc, const char* argv[])
 		toCgraph.fold_casts();
 	if (options.opt_elide_copies)
 		toCgraph.elide_copies();
+	toCgraph.select_conv_kernels();
+	if (options.opt_matmul)
+		toCgraph.select_matmul_kernels();
 
 	if (options.opt_tensor_arena)
 		toCgraph.assign_tensor_memory_arena();

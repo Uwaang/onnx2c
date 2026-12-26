@@ -26,6 +26,10 @@ struct onnx2c_opts {
 	std::string weights_bin;
 	bool opt_im2col = false;
 	bool opt_elide_copies = false;
+	bool opt_conv_interchange = false;
+	bool opt_conv_pack = false;
+	int opt_conv_winograd = 0; // output tile size, 0 for no Winograd
+	bool opt_matmul = false;
 /*
  * logging levels are
  * cmd line     aixlog     Use

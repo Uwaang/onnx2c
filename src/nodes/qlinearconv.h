@@ -5,6 +5,7 @@
  */
 
 #pragma once
+#include "options.h"
 #include "spatialfilter.h"
 
 namespace toC {
@@ -40,13 +41,49 @@ class QLinearConv : public SpatialFilter {
 
 	void print_output_cell_finalize(std::ostream& dst, const std::string& y_idx) const override
 	{
-		print_requantize(dst, "a", "y" + y_idx, "w_scale" + per_channel_idx(4), get_input_tensor(1), get_output_tensor(0));
+		print_requantize(dst, kernel == Interchange ? "row[o]" : "a", "y" + y_idx, "w_scale" + per_channel_idx(4), get_input_tensor(1), get_output_tensor(0));
 	}
 
 	void print(std::ostream& dst) const override
 	{
 		print_header_info_comment(dst);
-		print_loop_with_padding_checks(dst);
+		if (kernel == Reference) {
+			print_loop_with_padding_checks(dst);
+			return;
+		}
+		const bool has_bias = get_number_of_inputs() == 9;
+		if (kernel == Interchange) {
+			// Not in the stack, which can be small. Unless user asks for no globals.
+			INDT_1 << (options.no_globals ? "" : "static ") << "int32_t row_buffer[" << get_Y()->data_dim.back() << "];" << std::endl;
+			print_interchanged_loops(dst, {"int32_t", true, has_bias ? "bias[m]" : "0", "int16_t",
+			                               "w_zero_point" + per_channel_idx(5), "x_zero_point[0]", "(int16_t)"});
+			return;
+		}
+		const bool x_signed = get_X()->data_type == onnx::TensorProto_DataType_INT8;
+		auto [lower, upper] = get_Y()->get_type_bounds();
+		print_kernel_call_begin(dst);
+		INDT_2 << "o2c_qconv2d(&a, " << group_pointer("x", "const uint8_t", get_X()) << ", " << (x_signed ? "0x80, x_zero_point[0] + 128" : "0, x_zero_point[0]");
+		dst << ", w + g * " << get_W()->data_num_elem() / group << ", ";
+		if (has_bias)
+			dst << "bias + g * " << get_Y()->data_dim[1] / group;
+		else
+			dst << "NULL";
+		dst << "," << std::endl;
+		INDT_3 << "x_scale[0], w_scale";
+		if (get_input_tensor(4)->data_num_elem() > 1)
+			dst << " + g * " << get_Y()->data_dim[1] / group << ", 1";
+		else
+			dst << ", 0";
+		dst << ", y_scale[0], y_zero_point[0], " << lower << ", " << upper << ", " << group_pointer("y", "uint8_t", get_Y()) << ", o2c_scratch);" << std::endl;
+	}
+
+	void add_kernel_requirements(KernelRequirements& req) const override
+	{
+		req.restrict_pointers |= kernel == Interchange;
+		if (kernel == Packed) {
+			req.conv_quantized = true;
+			req.require_scratch(scratch_per_lane(), 0);
+		}
 	}
 
 	// Weights may be quantized per output channel.

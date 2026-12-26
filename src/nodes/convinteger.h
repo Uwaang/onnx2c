@@ -50,7 +50,18 @@ class ConvInteger : public SpatialFilter {
 	virtual void print(std::ostream& dst) const override
 	{
 		print_header_info_comment(dst);
+		if (kernel == Interchange) {
+			print_interchanged_loops(dst, {"int32_t", false, "0", "int32_t",
+			                               get_number_of_inputs() >= 4 ? "w_zero_point[0]" : "",
+			                               get_number_of_inputs() >= 3 ? "x_zero_point[0]" : "", ""});
+			return;
+		}
 		print_loop_with_padding_checks(dst);
+	}
+
+	virtual void add_kernel_requirements(KernelRequirements& req) const override
+	{
+		req.restrict_pointers |= kernel == Interchange;
 	}
 
 	virtual void resolve(void) override

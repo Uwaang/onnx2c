@@ -4,6 +4,7 @@
  */
 
 #include "abstractmatmul.h"
+#include "options.h"
 
 namespace toC {
 
@@ -129,6 +130,13 @@ void AbstractMatMul::print(std::ostream& dst) const
 	int j_dim = (b->rank() > 1) ? b->data_dim[b->rank() - 1] : 1;
 	int k_dim = a->data_dim[a->rank() - 1];
 
+	if (interchange) {
+		// drop the last index, which is always there
+		std::string y_row = y_idx.substr(0, y_idx.rfind("["));
+		print_interchanged(dst, a_idx, b_idx, y_row, i_dim, j_dim, k_dim);
+		return;
+	}
+
 	INDT_1 << "{" << std::endl;
 
 	INDT_2 << "for (unsigned i = 0; i < " << i_dim << "; i++)" << std::endl;
@@ -144,6 +152,63 @@ void AbstractMatMul::print(std::ostream& dst) const
 
 	print_finalize(dst, y_idx);
 
+	INDT_2 << "}" << std::endl;
+	INDT_1 << "}" << std::endl;
+}
+
+bool AbstractMatMul::use_float_kernel() const
+{
+	return interchange && op_name == "MatMul" && get_a()->rank() > 1 && get_a()->data_type == onnx::TensorProto_DataType_FLOAT;
+}
+
+void AbstractMatMul::add_kernel_requirements(KernelRequirements& req) const
+{
+	if (use_float_kernel()) {
+		req.matmul = true;
+		req.require_scratch(matmul_scratch_per_lane, matmul_scratch_fixed);
+	}
+	req.restrict_pointers |= interchange;
+}
+
+/* Step through the columns of B in the innermost loop. In contrast to the textbook order, this is
+ * sequential in memory, and is not a reduction, which C compilers can vectorize only with
+ * -ffast-math. The order of additions to each output remains the same. */
+void AbstractMatMul::print_interchanged(std::ostream& dst, const std::string& a_idx, const std::string& b_idx, const std::string& y_row, int i_dim, int j_dim, int k_dim) const
+{
+	INDT_1 << "{" << std::endl;
+	if (use_float_kernel()) {
+		std::string a = a_idx.substr(0, a_idx.rfind("[i]"));
+		std::string b = b_idx.substr(0, b_idx.rfind("[k]"));
+		std::string y = y_row.substr(0, y_row.rfind("[i]"));
+		print_scratch_pointer(dst, matmul_scratch_per_lane, matmul_scratch_fixed);
+		INDT_2 << "o2c_matmul((const float*)" << a << ", " << k_dim << ", 1, (const float*)" << b << ", (float*)" << y << ", "
+		       << i_dim << ", " << k_dim << ", " << j_dim << ", o2c_scratch);" << std::endl;
+		INDT_1 << "}" << std::endl;
+		return;
+	}
+
+	const bool separate = separate_accumulator();
+	if (separate) // Not in the stack, which can be small. Unless user asks for no globals.
+		INDT_2 << (options.no_globals ? "" : "static ") << accumulator_type() << " row_buffer[" << j_dim << "];" << std::endl;
+	INDT_2 << "for (unsigned i = 0; i < " << i_dim << "; i++)" << std::endl;
+	INDT_2 << "{" << std::endl;
+	INDT_3 << accumulator_type() << "* O2C_RESTRICT row = " << (separate ? "row_buffer" : y_row) << ";" << std::endl;
+	INDT_3 << "for (unsigned j = 0; j < " << j_dim << "; j++)" << std::endl;
+	INDT_4 << "row[j] = 0;" << std::endl;
+	INDT_3 << "for (unsigned k = 0; k < " << k_dim << "; k++)" << std::endl;
+	INDT_3 << "{" << std::endl;
+	INDT_4 << "const " << accumulator_type() << " a = " << a_operand(a_idx) << ";" << std::endl;
+	INDT_4 << "const " << get_b()->data_type_str() << "* O2C_RESTRICT b = " << b_idx.substr(0, b_idx.rfind("[j]")) << ";" << std::endl;
+	INDT_4 << "for (unsigned j = 0; j < " << j_dim << "; j++)" << std::endl;
+	INDT_4 << "\trow[j] += a * " << b_operand("b[j]") << ";" << std::endl;
+	INDT_3 << "}" << std::endl;
+	if (separate) {
+		INDT_3 << "for (unsigned j = 0; j < " << j_dim << "; j++)" << std::endl;
+		INDT_3 << "{" << std::endl;
+		INDT_4 << "const int32_t x = row[j];" << std::endl;
+		print_finalize(dst, y_row + "[j]");
+		INDT_3 << "}" << std::endl;
+	}
 	INDT_2 << "}" << std::endl;
 	INDT_1 << "}" << std::endl;
 }

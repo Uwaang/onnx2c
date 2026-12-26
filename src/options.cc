@@ -82,6 +82,12 @@ void print_optimization_passes(void)
 	std::cout << " - 'fold_casts' (defaut:on)" << std::endl;
 	std::cout << " - 'im2col' (default:off)" << std::endl;
 	std::cout << " - 'elide_copies' (default:off)" << std::endl;
+	std::cout << " - 'conv_interchange' (default:off)" << std::endl;
+	std::cout << " - 'conv_pack' (default:off)" << std::endl;
+	std::cout << " - 'conv_winograd2' (default:off, not bit-exact)" << std::endl;
+	std::cout << " - 'conv_winograd4' (default:off, not bit-exact)" << std::endl;
+	std::cout << " - 'matmul' (default:off)" << std::endl;
+	std::cout << " - 'fast' (elide_copies, fold_casts, conv_pack and matmul. Also unionize, if tensor_arena is not given)" << std::endl;
 	std::cout << " - 'none' (disable all optimization passes)" << std::endl;
 }
 
@@ -97,6 +103,11 @@ void store_optimization_passes(const std::string& opt)
 	options.opt_fold_casts = false;
 	options.opt_im2col = false;
 	options.opt_elide_copies = false;
+	options.opt_conv_interchange = false;
+	options.opt_conv_pack = false;
+	options.opt_conv_winograd = 0;
+	options.opt_matmul = false;
+	bool fast = false;
 	if (opt == "none") {
 		LOG(TRACE) << "Disabling all optimizations: " << opt << std::endl;
 		return;
@@ -133,10 +144,36 @@ void store_optimization_passes(const std::string& opt)
 		else if (item == "elide_copies") {
 			options.opt_elide_copies = true;
 		}
+		else if (item == "conv_interchange") {
+			options.opt_conv_interchange = true;
+		}
+		else if (item == "conv_pack") {
+			options.opt_conv_pack = true;
+		}
+		else if (item == "conv_winograd2") {
+			options.opt_conv_winograd = 2;
+		}
+		else if (item == "conv_winograd4") {
+			options.opt_conv_winograd = 4;
+		}
+		else if (item == "matmul") {
+			options.opt_matmul = true;
+		}
+		else if (item == "fast") {
+			fast = true;
+			options.opt_fold_casts = true;
+			options.opt_elide_copies = true;
+			options.opt_conv_pack = true;
+			options.opt_matmul = true;
+		}
 		else {
 			LOG(WARNING) << "Optimization pass " << item << " does not exist" << std::endl;
 		}
 	}
+	if (fast && !options.opt_tensor_arena)
+		options.opt_unionize = true;
+	if (options.opt_im2col && (options.opt_conv_interchange || options.opt_conv_pack || options.opt_conv_winograd))
+		ERROR("'im2col' is an alternative to the other convolution optimization passes");
 	if (options.opt_unionize && options.opt_tensor_arena)
 		ERROR("'unionize' and 'tensor_arena' are alternative memory allocation passes");
 	if (options.opt_memory_schedule && !options.opt_tensor_arena)
