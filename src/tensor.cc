@@ -1,5 +1,7 @@
 #include "tensor.h"
+#include "options.h"
 #include "util.h"
+#include <charconv>
 #include <cmath>
 #include <limits>
 
@@ -340,7 +342,19 @@ inline void print_float(std::ostream& dst, T value)
 		}
 	}
 	else {
-		dst << std::fixed << value;
+		dst << std::fixed;
+		if (options.output_precision >= 0) {
+			dst << value;
+		}
+		else {
+			char buf[64];
+			auto end = std::to_chars(buf, buf + sizeof(buf), value).ptr;
+			std::string s(buf, end);
+			dst << s;
+			// Only floating point constants can have the 'f' suffix
+			if (s.find_first_of(".e") == std::string::npos)
+				dst << ".0";
+		}
 		if (sizeof(T) == sizeof(float)) {
 			dst << "f";
 		}

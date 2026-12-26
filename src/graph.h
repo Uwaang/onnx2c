@@ -21,6 +21,7 @@ class Graph {
 	void print_header(std::ostream& destination, const std::string& interface_func_name);
 	void print_source(std::ostream& destination, const std::string& interface_func_name);
 	void print_initialization(std::ostream& destination);
+	void write_binary_initialization(const std::string& path);
 	void apply_memory_schedule_for_test();
 	std::vector<std::string> execution_node_names_for_test() const;
 

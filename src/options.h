@@ -19,7 +19,11 @@ struct onnx2c_opts {
 	bool opt_tensor_arena = false;
 	bool opt_memory_schedule = false;
 	bool opt_fold_casts = true;
-	int output_precision = 20;
+	// Digits after the decimal point. Negative: as many significant digits as is
+	// needed to get exactly the same value back.
+	int output_precision = -1;
+	// If set, write the initialized tensors to <weights_bin>.bin and <weights_bin>.S
+	std::string weights_bin;
 	bool opt_im2col = false;
 	bool opt_elide_copies = false;
 /*

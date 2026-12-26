@@ -27,7 +27,9 @@ int main(int argc, const char* argv[])
 		ERROR("\"" << options.input_file << "\" is not a valid ONNX model");
 	}
 
-	std::cout.precision(options.output_precision);
+	// Tensor data has its own formatting. This is for the constants (e.g. attributes) in the nodes.
+	std::cout.precision(options.output_precision >= 0 ? options.output_precision : 20);
+	std::cout << std::fixed;
 	toC::Graph toCgraph(onnx_model);
 	if (options.opt_fold_casts)
 		toCgraph.fold_casts();
@@ -50,6 +52,8 @@ int main(int argc, const char* argv[])
 		toCgraph.print_initialization(std::cout);
 	}
 	else {
+		if (!options.weights_bin.empty())
+			toCgraph.write_binary_initialization(options.weights_bin);
 		toCgraph.print_source(std::cout, options.interface_func_name);
 	}
 }
