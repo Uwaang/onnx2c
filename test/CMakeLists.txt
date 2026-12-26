@@ -691,12 +691,15 @@ ONNX_backend_node_test(prelu_example)
 
 ONNX_backend_node_test(qlinearconv)
 
-ONNX_backend_node_test(qlinearmatmul_2D_int8_float16)
-ONNX_backend_node_test(qlinearmatmul_2D_int8_float32)
+# The expected outputs in the ONNX int8 QLinearMatMul tests have wrapped around instead of being saturated
+# (the ONNX reference implementation does not clip), against the operand's specification.
+# These local copies have the saturated output, as is calculated by e.g. ONNX Runtime too.
+local_node_test(qlinearmatmul_2D_int8_float16_saturated)
+local_node_test(qlinearmatmul_2D_int8_float32_saturated)
 ONNX_backend_node_test(qlinearmatmul_2D_uint8_float16)
 ONNX_backend_node_test(qlinearmatmul_2D_uint8_float32)
-ONNX_backend_node_test(qlinearmatmul_3D_int8_float16)
-ONNX_backend_node_test(qlinearmatmul_3D_int8_float32)
+local_node_test(qlinearmatmul_3D_int8_float16_saturated)
+local_node_test(qlinearmatmul_3D_int8_float32_saturated)
 ONNX_backend_node_test(qlinearmatmul_3D_uint8_float16)
 ONNX_backend_node_test(qlinearmatmul_3D_uint8_float32)
 

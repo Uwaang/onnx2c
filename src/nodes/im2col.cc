@@ -1,6 +1,7 @@
 #include "im2col.h"
 
 #include "../tensor.h"
+#include "qlinearconv.h"
 #include <iostream>
 #include <sstream>
 
@@ -131,18 +132,13 @@ void Im2Col::print_accumulator_calc(std::ostream& dst, const std::string& x_idx,
 		return;
 	}
 
-	dst << "\t                acc += ((int32_t)" << x_idx << " - x_zero_point[0]) * ((int32_t)" << w_idx << " - w_zero_point[0]);" << std::endl;
+	dst << "\t                acc += ((int32_t)" << x_idx << " - x_zero_point[0]) * ((int32_t)" << w_idx << " - w_zero_point" << (get_input_tensor(5)->data_num_elem() > 1 ? "[m]" : "[0]") << ");" << std::endl;
 }
 
 void Im2Col::print_accumulator_finalize(std::ostream& dst) const
 {
 	if (arithmetic_mode == QLinearConv) {
-		const Tensor* X_scale = get_input_tensor(1);
-		const Tensor* Y = get_output_tensor(0);
-		std::string float_dtype = X_scale->data_type_str();
-		dst << "\t        " << float_dtype << " scaled = ((" << float_dtype << ")acc) * (x_scale[0] * w_scale[0]) / y_scale[0];" << std::endl;
-		dst << "\t        scaled = scaled + (" << float_dtype << ")y_zero_point[0];" << std::endl;
-		dst << "\t        y[b][m][oy][ox] = (" << Y->data_type_str() << ") roundf(scaled);" << std::endl;
+		toC::QLinearConv::print_requantize(dst, "acc", "y[b][m][oy][ox]", std::string("w_scale") + (get_input_tensor(4)->data_num_elem() > 1 ? "[m]" : "[0]"), get_input_tensor(1), get_output_tensor(0));
 		return;
 	}
 
