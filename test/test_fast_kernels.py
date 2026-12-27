@@ -219,7 +219,7 @@ def main():
                         "differently in each implementation, unless prevented with -ffp-contract=off")
     args = parser.parse_args()
     tool = args.converter.resolve()
-    cflags = shlex.split(os.environ.get("CFLAGS", "-O2")) + ["-Wall", "-Werror"]
+    cflags = shlex.split(os.environ.get("CFLAGS", "-O2 -ffp-contract=off")) + ["-Wall", "-Werror"]
     kinds = ["Conv", "QLinearConv", "ConvInteger", "MatMul", "Gemm", "QLinearMatMul"]
     used, worst = {}, 0
     with tempfile.TemporaryDirectory() as d:
