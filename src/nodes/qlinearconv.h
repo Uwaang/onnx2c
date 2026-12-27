@@ -82,7 +82,7 @@ class QLinearConv : public SpatialFilter {
 		req.restrict_pointers |= kernel == Interchange;
 		if (kernel == Packed) {
 			req.conv_quantized = true;
-			req.require_scratch(scratch_per_lane(), 0);
+			req.require_scratch(scratch_per_lane(), scratch_fixed());
 		}
 	}
 

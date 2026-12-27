@@ -115,9 +115,11 @@ class Graph {
 	}
 
 	Tensor* findTensor(const std::string& name) const;
-	/* Replace a constant input of a node with a copy that has its data in another layout.
-	 * The original is dropped from the output if nothing else uses it. */
-	Tensor* replace_constant(Node* node, Tensor* old, const std::string& suffix, onnx::TensorProto_DataType type, const std::vector<int>& dims);
+	/* Find all the nodes that have the tensor as input. */
+	std::vector<Node*> find_users(const Tensor* t) const;
+	/* Replace a constant input with a new tensor, for storing the same data in another layout.
+	 * 'users' must be all the users of the old one, which is dropped from the output. */
+	Tensor* replace_constant(const std::vector<Node*>& users, Tensor* old, const std::string& suffix, onnx::TensorProto_DataType type, const std::vector<int>& dims);
 	ArenaPlan build_union_baseline_arena_plan(const std::vector<TensorLifetime>& lifetimes) const;
 	void log_tensor_memory_metrics(void) const;
 	void schedule_nodes_for_memory();

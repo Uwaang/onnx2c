@@ -314,12 +314,22 @@ FUNC_PREFIX void o2c_conv2d(const o2c_conv* a, const float* x, const float* w, c
 			const int32_t kc = K - kb < a->KC ? K - kb : a->KC;
 			o2c_pack(a, x, kb, kc, j, n, ps, P);
 			for( m=0; m<a->M; m+=4 ) {
-				const float* wp = w + (size_t)m * K + kb * 4;
+				const int32_t rows = a->M % 4 && a->M - m < 4 ? a->M % 4 : 4;
+				const float* wp = w + (size_t)m * K + kb * rows;
 				float* yp = y + (size_t)m * N + j;
-				if( n == ps && a->M - m >= 4 )
+				if( a->M % 4 && rows < 4 ) {
+					/* The last channels are stored without padding. */
+					float* full = P + a->KC * O2C_NR;
+					int32_t r;
+					for( t=0; t<kc; t++ )
+						for( r=0; r<4; r++ )
+							full[t * 4 + r] = r < rows ? wp[t * rows + r] : 0;
+					wp = full;
+				}
+				if( n == ps && rows == 4 )
 					o2c_kernel(nv, kc, wp, P, ps, yp, N);
 				else
-					o2c_kernel_edge(a->M - m < 4 ? a->M - m : 4, n, nv, kc, wp, P, ps, yp, N);
+					o2c_kernel_edge(rows, n, nv, kc, wp, P, ps, yp, N);
 			}
 		}
 	}
@@ -417,8 +427,20 @@ FUNC_PREFIX void o2c_qconv2d(const o2c_conv* a, const uint8_t* x, uint8_t x_flip
 				for( t=0; t<O2C_QNR; t++ )
 					P[(kc - 1) * O2C_QNR + 2 * t + 1] = 0;
 			o2c_qpack(a, x, kb, kc, j, n, O2C_QNR, P, x_flip, x_zero);
-			for( m=0; m<M4; m+=4 )
-				o2c_qkernel((kc + 1) / 2, w + (size_t)m * K2 + kb * 4, P, acc + m * O2C_QNR);
+			for( m=0; m<M4; m+=4 ) {
+				const int32_t rows = a->M % 4 && a->M - m < 4 ? a->M % 4 : 4;
+				const int8_t* wp = w + (size_t)m * K2 + kb * rows;
+				if( a->M % 4 && rows < 4 ) {
+					/* The last channels are stored without padding. */
+					int8_t* full = (int8_t*)(P + a->KC * O2C_QNR);
+					int32_t r;
+					for( t=0; t<(kc + 1) / 2; t++ )
+						for( r=0; r<8; r++ )
+							full[t * 8 + r] = r < 2 * rows ? wp[t * 2 * rows + r] : 0;
+					wp = full;
+				}
+				o2c_qkernel((kc + 1) / 2, wp, P, acc + m * O2C_QNR);
+			}
 		}
 		for( m=0; m<a->M; m++ ) {
 			const float scale = x_scale * w_scale[per_channel ? m : 0] / y_scale;

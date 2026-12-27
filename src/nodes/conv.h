@@ -64,7 +64,7 @@ class Conv : public SpatialFilter {
 		req.conv_winograd2 |= kernel == Winograd2;
 		req.conv_winograd4 |= kernel == Winograd4;
 		if (kernel == Packed || kernel == Winograd2 || kernel == Winograd4)
-			req.require_scratch(scratch_per_lane(), 0);
+			req.require_scratch(scratch_per_lane(), scratch_fixed());
 	}
 
 	virtual void resolve(void) override

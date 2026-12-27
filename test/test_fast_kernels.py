@@ -9,6 +9,7 @@ to run the binaries with, can be given in the environment variables CC, CFLAGS a
 import argparse
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import tempfile
@@ -159,6 +160,55 @@ def random_matmul(rng, kind):
     return make_model([node], inputs, outputs, constants), inputs, outputs
 
 
+def constant_bytes(source):
+    """Size of all the constant tensors in the generated code"""
+    total = 0
+    for ctype, dims in re.findall(r"^static const (\w+) tensor_\w+((?:\[\d+\])+)", source, re.M):
+        dtype = next(t for t, name in CTYPES.items() if name == ctype)
+        total += dtype.itemsize * int(np.prod([int(d) for d in re.findall(r"\d+", dims)]))
+    return total
+
+
+def test_memory(tool, tmp, cflags):
+    """Weights must be stored only once, and not be padded, whatever kernels are selected.
+    Winograd is an exception to the latter, but the weights still may not be duplicated."""
+    rng = np.random.default_rng(0)
+
+    def conv(x, w, y, **attributes):
+        return helper.make_node("Conv", [x, w], [y], name=y, pads=[1] * 4, **attributes)
+    x = rng.standard_normal((1, 16, 18, 18)).astype(np.float32)
+    f32 = np.float32
+    w = {"w": rng.standard_normal((16, 16, 3, 3)).astype(f32)}
+    y = {"y": (f32, x.shape)}
+    vector = {"v": rng.standard_normal((3, 20)).astype(f32)}
+    w2 = {"w2": rng.standard_normal((20, 20)).astype(f32), "c": np.ones(1, f32)}
+    cases = {
+        # name: nodes, inputs, outputs, constants, largest growth with Winograd, expected kernel
+        "shared by two": ([conv("x", "w", "a"), conv("a", "w", "y")], {"x": x}, y, w, 4, "o2c_conv2d"),
+        "shared, different dilation": ([conv("x", "w", "a"), conv("a", "w", "y", dilations=[2, 2])], {"x": x},
+                                       {"y": (f32, (1, 16, 16, 16))}, w, 1, "o2c_conv2d"),
+        "also used by another node": ([conv("x", "w", "a"), helper.make_node("ReduceMax", ["w"], ["m"], keepdims=0),
+                                       helper.make_node("Add", ["a", "m"], ["y"])], {"x": x}, y, w, 1, "O2C_RESTRICT row"),
+        "5 channels": ([conv("x", "w", "y")], {"x": x}, {"y": (f32, (1, 5, 18, 18))}, {"w": w["w"][:5]}, 4 * 8 / 5, "o2c_conv2d"),
+        "Gemm, shared": ([helper.make_node("Gemm", ["v", "w2", "c"], ["b"], transB=1),
+                          helper.make_node("Gemm", ["b", "w2", "c"], ["y"], transB=1)], vector, {"y": (f32, (3, 20))}, w2, 1, "o2c_matmul"),
+        "Gemm, shared, transposed in one": ([helper.make_node("Gemm", ["v", "w2", "c"], ["b"], transB=1),
+                                             helper.make_node("Gemm", ["b", "w2", "c"], ["y"])], vector, {"y": (f32, (3, 20))}, w2, 1, "o2c_matmul"),
+    }
+    for name, (nodes, inputs, outputs, constants, winograd_growth, kernel) in cases.items():
+        model = make_model(nodes, inputs, outputs, constants)
+        reference, (expected,) = run(tool, tmp, model, inputs, outputs, BASE, cflags)
+        original = constant_bytes(reference)
+        assert original, "no constants found in the generated code"
+        for passes, limit in (("fast", 1), ("fast,conv_winograd4", winograd_growth)):
+            source, (result,) = run(tool, tmp, model, inputs, outputs, passes, cflags)
+            growth = constant_bytes(source) / original
+            assert growth <= limit, f"{name}, {passes}: size of constants is {growth} times the original"
+            assert np.allclose(result, expected, rtol=1e-4, atol=1e-3), f"{name}, {passes}: outputs differ"
+            assert passes != "fast" or kernel in source, f"{name}: {kernel} is not used"
+    print("Memory use: OK", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("converter", type=Path)
@@ -173,6 +223,7 @@ def main():
     kinds = ["Conv", "QLinearConv", "ConvInteger", "MatMul", "Gemm", "QLinearMatMul"]
     used, worst = {}, 0
     with tempfile.TemporaryDirectory() as d:
+        test_memory(tool, Path(d), cflags)
         for kind in kinds:
             for n in range(args.n * (3 if kind == "Conv" else 1)):
                 rng = np.random.default_rng([args.seed, kinds.index(kind), n])

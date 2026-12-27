@@ -97,8 +97,8 @@ Onnx2c has a few optimization passes that modify the generated output:
 `--optimizations=fast` enables the passes below, except for Winograd, along with `elide_copies`, `fold_casts` and `unionize`.
 Use `fast,tensor_arena` to combine it with the tensor arena. The passes can also be enabled one by one.
 
- - `conv_interchange` reorders the loops of `Conv`, `ConvInteger` and `QLinearConv` so that C compilers can vectorize them without `-ffast-math`. Plain C, no extra memory. Compile with `-O3`: at `-O2` GCC does not vectorize these loops.
- - `conv_pack` does `Conv` and `QLinearConv` as blocked matrix multiplications, with the constant weights reordered by onnx2c. Convolutions this does not suit (depthwise, 3D, non-constant weights) are done as in `conv_interchange`.
+ - `conv_interchange` reorders the loops of `Conv`, `ConvInteger` and `QLinearConv` so that C compilers can vectorize them without `-ffast-math`. Plain C, no work memory (one row of output for `QLinearConv`), and hardly any more code. This suits microcontrollers best. It is faster than the default at all optimization levels, but GCC vectorizes these loops only at `-O3`.
+ - `conv_pack` does `Conv` and `QLinearConv` as blocked matrix multiplications, with the constant weights reordered by onnx2c. The weights do not take more space (other than one byte for each output channel in some 8-bit convolutions), but the kernels need 1-2 kB of code and some kB of work memory. This is meant for application processors (e.g. Cortex-A). Convolutions this does not suit (depthwise, 3D, non-constant weights) are done as in `conv_interchange`.
  - `matmul` does the same for `MatMul` and `Gemm`, and reorders the loops of the integer matrix multiplications.
  - `conv_winograd2` and `conv_winograd4` use the Winograd algorithm with 2x2 and 4x4 output tiles for 3x3 convolutions with stride 1. Add to `fast`, e.g. `fast,conv_winograd2`. Fewer multiplications, but the transformed weights take 1.8x or 4x the space and more work memory is needed. (`conv_winograd4` uses 2x2 tiles if the output is small).
 
@@ -106,7 +106,9 @@ All but the Winograd kernels add up the products for each output in the same ord
 
 The kernels select SIMD instructions when the generated code is compiled: NEON (32-bit ARM needs e.g. `-mfpu=neon`), SSE2, AVX, AVX2 or AVX-512, according to the options given to the C compiler. Otherwise, or if `ONNX2C_NO_SIMD` is defined, they are plain C. Convolutions run in `ONNX2C_THREADS` threads (default 4) if the code is compiled with OpenMP.
 
-Work memory is a static buffer shared by all nodes, one for each thread. E.g. for ResNet18 it is 12 kB on 32-bit ARM with NEON.
+Weights that are shared by several nodes are stored only once. If there is no layout that suits all of the nodes, they use `conv_interchange`.
+
+Work memory is a static buffer shared by all nodes, one for each thread. E.g. for ResNet18 it is 12 kB on 32-bit ARM with NEON. As with the static buffers for intermediate tensors, this means that the generated function must not be called again (e.g. from another thread or an interrupt) before the previous call has returned. With `--no-globals` there are no static buffers, but the function needs a lot of stack.
 
 ResNet18 (1x3x224x224, float), single thread on a 2.3GHz Xeon, GCC 13 `-O3`:
 
@@ -120,7 +122,7 @@ ResNet18 (1x3x224x224, float), single thread on a 2.3GHz Xeon, GCC 13 `-O3`:
 
 No measurements on ARM hardware have been made yet.
 
-`python test/test_fast_kernels.py build/onnx2c` compares the kernels to the reference code with random models. Use the environment variables `CC`, `CFLAGS` and `RUN` to test with a cross compiler and an emulator.
+`python test/test_fast_kernels.py build/onnx2c` compares the kernels to the reference code with random models. Use the environment variables `CC`, `CFLAGS` and `RUN` to test with a cross compiler and an emulator. `test/cortex-m/test_fast_kernels.sh build/onnx2c` does this for a Cortex-M4 microcontroller, emulated by QEMU.
 
 #### Large models
 

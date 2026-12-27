@@ -355,6 +355,16 @@ class SpatialFilter : public Node {
 		return sizeof(float) * packing_depth();
 	}
 
+	/* Bytes of work memory that does not depend on the above: weights for the last output
+	 * channels, if there is not enough of them to fill a panel. */
+	size_t scratch_fixed(void) const
+	{
+		if (kernel != Packed || get_Y()->data_dim[1] / group % kernel_rows == 0)
+			return 0;
+		const size_t elem_size = op_name == "QLinearConv" ? sizeof(int8_t) : sizeof(float);
+		return elem_size * kernel_rows * packing_depth();
+	}
+
 	/* Print the parameter struct for the kernels in kernels/fast_kernels.cc, and start of the
 	 * loops over batches and groups. 1D convolutions are handled as 2D with height 1. */
 	void print_kernel_call_begin(std::ostream& dst) const
@@ -365,11 +375,11 @@ class SpatialFilter : public Node {
 		};
 		std::vector<int> x_dim(get_X()->data_dim.begin() + 2, get_X()->data_dim.end());
 		std::vector<int> y_dim(get_Y()->data_dim.begin() + 2, get_Y()->data_dim.end());
-		print_scratch_pointer(dst, scratch_per_lane(), 0);
+		print_scratch_pointer(dst, scratch_per_lane(), scratch_fixed());
 		INDT_1 << "static const o2c_conv a = {" << std::endl;
 		INDT_2 << get_X()->data_dim[1] / group << ", " << pair(x_dim, 1) << ", " << get_Y()->data_dim[1] / group << ", " << pair(y_dim, 1) << "," << std::endl;
 		INDT_2 << pair(kernel_shape, 1) << ", " << pair(strides, 1) << ", " << pair(pads, 0) << ", " << pair(dilations, 1) << "," << std::endl;
-		INDT_2 << packing_depth() << ", O2C_SCRATCH_SIZE(" << scratch_per_lane() << ", 0)" << std::endl;
+		INDT_2 << packing_depth() << ", O2C_SCRATCH_SIZE(" << scratch_per_lane() << ", " << scratch_fixed() << ")" << std::endl;
 		INDT_1 << "};" << std::endl;
 		INDT_1 << "for( uint32_t b=0; b<" << get_X()->data_dim[0] << "; b++ )" << std::endl;
 		INDT_1 << "for( uint32_t g=0; g<" << group << "; g++ )" << std::endl;
