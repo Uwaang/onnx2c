@@ -25,3 +25,27 @@ jobs:
       - name: Run tests
         run: make test
         working-directory: build
+  fast-kernels:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install libprotobuf-dev protobuf-compiler gcc-arm-none-eabi libnewlib-arm-none-eabi qemu-system-arm
+          python3 -m venv venv
+          venv/bin/pip install onnx numpy
+      - name: Build onnx2c
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release .
+          make -C build -j2 onnx2c
+      - name: Compare to the reference code
+        run: |
+          . venv/bin/activate
+          python3 test/test_fast_kernels.py build/onnx2c -n 10
+      - name: Compare to the reference code on an emulated Cortex-M4
+        run: |
+          . venv/bin/activate
+          test/cortex-m/test_fast_kernels.sh build/onnx2c -n 5
