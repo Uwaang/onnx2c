@@ -385,10 +385,13 @@ class SpatialFilter : public Node {
 		INDT_1 << "for( uint32_t g=0; g<" << group << "; g++ )" << std::endl;
 	}
 
-	/* Pointers to the start of the group g. */
+	/* Pointer to the start of the group g. Calculated from the start of the entire tensor, as the kernels
+	 * access several channels: by the C standard, a pointer to one channel is valid only for that. */
 	std::string group_pointer(const std::string& name, const std::string& type, const Tensor* t) const
 	{
-		return "(" + type + "*)" + name + "[b][g * " + std::to_string(t->data_dim[1] / group) + "]";
+		const int channels = t->data_dim[1];
+		const int channel_size = t->data_num_elem() / t->data_dim[0] / channels;
+		return "(" + type + "*)" + name + " + (size_t)(b * " + std::to_string(channels) + " + g * " + std::to_string(channels / group) + ") * " + std::to_string(channel_size);
 	}
 
 	void print_loop_with_padding_checks(std::ostream& dst) const
