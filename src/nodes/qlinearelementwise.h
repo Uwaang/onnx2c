@@ -89,7 +89,8 @@ class QLinearElementwise : public Node {
 		dst << ";" << std::endl;
 
 		auto [lower, upper] = c->get_type_bounds();
-		INDT_2 << float_type << " rounded = " << math_func("round") << "(c / C_scale[0] + C_zero_point[0]);" << std::endl;
+		// Round half to even, as QuantizeLinear does
+		INDT_2 << float_type << " rounded = " << math_func("nearbyint") << "(c / C_scale[0]) + C_zero_point[0];" << std::endl;
 		INDT_2 << "if (rounded > " << upper << ") rounded = " << upper << ";" << std::endl;
 		INDT_2 << "else if (rounded < " << lower << ") rounded = " << lower << ";" << std::endl;
 		INDT_2 << c_idx << " = rounded;" << std::endl;
