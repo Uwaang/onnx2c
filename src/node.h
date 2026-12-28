@@ -67,6 +67,11 @@ class Node {
 	/* Print the C implmementation of the operator */
 	virtual void print(std::ostream& destination) const = 0;
 
+	/* Calculate the output already when generating the code. Called after resolve(), for nodes
+	 * that have only integer constants as inputs. This is needed for nodes that calculate
+	 * shapes. Returns false if the node does not implement this. */
+	virtual bool calculate_constant_output(std::vector<int64_t>& out) const { return false; }
+
 	/* Tell which shared support code the function printed by print() uses. */
 	virtual void add_kernel_requirements(KernelRequirements& req) const {}
 

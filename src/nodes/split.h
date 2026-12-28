@@ -18,6 +18,8 @@ class Split : public Node {
 	int64_t axis = 0;
 	// 'num_outputs' attribute (ONNX opset 18). 0 == not specified.
 	int64_t num_outputs_attr = 0;
+	// 'split' attribute (before ONNX opset 13). Empty == not specified.
+	std::vector<int64_t> split_attr;
 	// Sizes of the split parts, filled in resolve().
 	std::vector<int64_t> split_sizes;
 	// True when the sizes above come from the 'split' input tensor.
@@ -31,7 +33,7 @@ class Split : public Node {
 			else if (a.name() == "num_outputs")
 				num_outputs_attr = parse_attribute_int(a);
 			else if (a.name() == "split")
-				ERROR("Attribute " << a.name() << " deprecated and not supported");
+				split_attr = parse_attribute_ints(a); // before opset 13
 			else
 				ERROR("Bad attribute " << a.name() << " to split");
 		}
@@ -148,6 +150,18 @@ class Split : public Node {
 		dst << std::endl;
 	}
 
+	void check_split_sizes(int64_t axis_size) const
+	{
+		int64_t split_sum = 0;
+		for (int64_t e : split_sizes) {
+			if (e < 0)
+				ERROR("'split' values must not be negative");
+			split_sum += e;
+		}
+		if (axis_size != split_sum)
+			ERROR("Sum of 'split' values must be equal to the dim value at 'axis' parameter (" << axis_size << ")");
+	}
+
 	virtual void resolve(void) override
 	{
 		const Tensor* input = get_input_tensor(0);
@@ -170,20 +184,13 @@ class Split : public Node {
 			name_input(1, "split");
 			split_from_input = true;
 
-			int64_t split_sum = 0;
-			for (int i = 0; i < split->data_num_elem(); i++) {
-				auto e = split->get_data_element(i);
-				if (e < 0) {
-					ERROR("'split' values must be greater than zero");
-				}
-				split_sizes.push_back(e);
-				split_sum += e;
-			}
-
-			if (input->data_dim[axis] != split_sum) {
-				ERROR("Sum of 'split' values must be equal to the dim value at 'axis' parameter ("
-				      << input->data_dim[axis] << ")");
-			}
+			for (int i = 0; i < split->data_num_elem(); i++)
+				split_sizes.push_back(split->get_data_element(i));
+			check_split_sizes(input->data_dim[axis]);
+		}
+		else if (split_attr.size() > 0) {
+			split_sizes = split_attr;
+			check_split_sizes(input->data_dim[axis]);
 		}
 		else {
 			int64_t n;

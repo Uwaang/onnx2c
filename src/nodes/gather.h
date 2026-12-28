@@ -91,5 +91,29 @@ class Gather : public Node {
 		INDT_2 << oidx << " = " << didx << ";" << std::endl;
 		INDT_1 << "}" << std::endl;
 	}
+
+	bool calculate_constant_output(std::vector<int64_t>& out) const override
+	{
+		const Tensor* data = get_input_tensor(0);
+		const Tensor* indices = get_input_tensor(1);
+		const int a = axis >= 0 ? axis : data->rank() + axis;
+		int outer = 1, inner = 1;
+		for (int i = 0; i < a; i++)
+			outer *= data->data_dim[i];
+		for (unsigned i = a + 1; i < data->rank(); i++)
+			inner *= data->data_dim[i];
+
+		for (int o = 0; o < outer; o++)
+			for (int i = 0; i < indices->data_num_elem(); i++) {
+				int64_t idx = indices->get_data_element(i);
+				if (idx < 0)
+					idx += data->data_dim[a];
+				if (idx < 0 || idx >= data->data_dim[a])
+					ERROR("Gather index out of bounds");
+				for (int j = 0; j < inner; j++)
+					out.push_back(data->get_data_element((o * data->data_dim[a] + idx) * inner + j));
+			}
+		return true;
+	}
 };
 } // namespace toC

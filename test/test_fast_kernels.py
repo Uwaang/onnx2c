@@ -150,7 +150,9 @@ def random_matmul(rng, kind):
     else:
         a = rng.integers(0, 256, (i, k)).astype(np.uint8)
         constants = {"b": rng.integers(-128, 128, (k, j)).astype(np.int8), "as": f32(.02), "az": np.uint8(121),
-                     "bs": f32(.01 / np.sqrt(k)), "bz": np.int8(3), "ys": f32(.02), "yz": np.uint8(128)}
+                     "bs": np.asarray(rng.uniform(.3, 1.5, j if rng.random() < .5 else ()) * .01 / np.sqrt(k), f32), "bz": np.int8(3), "ys": f32(.02), "yz": np.uint8(128)}
+        if constants["bs"].ndim:  # quantized per column
+            constants["bz"] = rng.integers(-5, 5, j).astype(np.int8)
         node = helper.make_node(kind, ["a", "as", "az", "b", "bs", "bz", "ys", "yz"], ["y"], name="matmul")
         shape = (i, j)
     inputs = {"a": a}

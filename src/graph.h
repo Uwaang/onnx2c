@@ -39,6 +39,10 @@ class Graph {
 	    onnx::ModelProto& onnx_model,
 	    std::vector<Tensor*> inputs = {});
 	void resolveGraphNodes(onnx::GraphProto& onnx_graph);
+	void calculate_constant_node(const onnx::NodeProto& onnx_node, Node* n);
+	void remove_constant_nodes(void);
+	// Nodes that need not be run, since their output is known already
+	std::vector<Node*> constant_nodes;
 
 	/* Optimization step: cluster the buffers of intermediate tensors into
 	 * unions. This make the memory buffers time shared. */

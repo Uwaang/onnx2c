@@ -111,5 +111,13 @@ class Unsqueeze : public Node {
 
 		register_output(t, "output");
 	}
+
+	bool calculate_constant_output(std::vector<int64_t>& out) const override
+	{
+		const Tensor* data = get_input_tensor(0);
+		for (int i = 0; i < data->data_num_elem(); i++)
+			out.push_back(data->get_data_element(i));
+		return true;
+	}
 };
 } // namespace toC

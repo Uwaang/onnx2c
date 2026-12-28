@@ -17,17 +17,6 @@ class MaxPool : public Pooling {
 
 	std::vector<int> pad_shapes;
 
-	virtual void parseAttributes(onnx::NodeProto& node) override
-	{
-
-		Pooling::parseAttributes(node);
-
-		for (const auto& a : node.attribute()) {
-			if (a.name() == "storage_order")
-				ERROR("Unimplemented: MaxPool storage_order attribute");
-		}
-	}
-
 	virtual void print_output_cell_init(std::ostream& dst, const std::string& y_idx) const override
 	{
 		std::string type = get_X()->data_type_str();
@@ -97,7 +86,8 @@ class MaxPool : public Pooling {
 		resolve_pads();
 		resolve_kernel_shape();
 
-		if (storage_order != 0)
+		// The storage order affects only the values in the Indices output
+		if (storage_order != 0 && is_output_N_used(1))
 			ERROR("Unimplemented: column-major storage_order");
 
 		Tensor* rv = new Tensor;

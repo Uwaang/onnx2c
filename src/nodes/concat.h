@@ -97,5 +97,20 @@ class Concat : public Node {
 		rv->data_type = get_input_tensor(0)->data_type;
 		register_output(rv, "concat_result");
 	}
+
+	bool calculate_constant_output(std::vector<int64_t>& out) const override
+	{
+		int outer = 1;
+		for (int i = 0; i < axis; i++)
+			outer *= get_input_tensor(0)->data_dim[i];
+		for (int o = 0; o < outer; o++)
+			for (unsigned n = 0; n < get_number_of_inputs(); n++) {
+				const Tensor* t = get_input_tensor(n);
+				const int len = t->data_num_elem() / outer;
+				for (int i = 0; i < len; i++)
+					out.push_back(t->get_data_element(o * len + i));
+			}
+		return true;
+	}
 };
 } // namespace toC

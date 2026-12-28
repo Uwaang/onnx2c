@@ -21,6 +21,7 @@ Graph::Graph(
 {
 
 	processGraph(onnx_model, ext_inputs);
+	remove_constant_nodes();
 }
 
 void Graph::clear_tensor_memory_assignments(void)
@@ -317,6 +318,92 @@ void Graph::processGraph(
 	}
 }
 
+/* Shapes are often calculated in the graph, e.g. Shape->Gather->Unsqueeze->Concat->Reshape. As onnx2c needs to
+ * know the dimensions of all tensors, calculate the output of such nodes now. */
+void Graph::calculate_constant_node(const onnx::NodeProto& onnx_node, Node* n)
+{
+	// Only for shapes: don't replace e.g. indexing of a large table with another large table
+	constexpr int max_elements = 64;
+
+	if (n->get_number_of_outputs() != 1)
+		return;
+	Tensor* out = n->get_output_tensor(0);
+	for (const auto& o : model.graph().output())
+		if (o.name() == onnx_node.output(0))
+			return; // must be written when running the generated code
+
+	if (n->op_name != "Shape") {
+		auto is_integer = [](const Tensor* t) {
+			return t->data_type == onnx::TensorProto_DataType_INT64 || t->data_type == onnx::TensorProto_DataType_INT32;
+		};
+		if (!is_integer(out) || out->data_num_elem() > max_elements || n->get_number_of_inputs() == 0)
+			return;
+		for (unsigned i = 0; i < n->get_number_of_inputs(); i++) {
+			const Tensor* t = n->get_input_tensor(i);
+			if (!t->isConst || t->isIO || !t->data_buffer || !is_integer(t))
+				return;
+		}
+
+		std::vector<int64_t> values;
+		if (!n->calculate_constant_output(values))
+			return;
+		if (values.size() != static_cast<size_t>(out->data_num_elem()))
+			ERROR("internal error: bad size of constant output from " << n->onnx_name);
+		out->data_buffer = calloc(std::max<size_t>(values.size(), 1), out->data_elem_size());
+		if (out->data_buffer == nullptr)
+			ERROR("memory allocation failed");
+		for (size_t i = 0; i < values.size(); i++) {
+			if (out->data_type == onnx::TensorProto_DataType_INT64)
+				static_cast<int64_t*>(out->data_buffer)[i] = values[i];
+			else
+				static_cast<int32_t*>(out->data_buffer)[i] = static_cast<int32_t>(values[i]);
+		}
+	}
+	out->isConst = true;
+	out->initialize = true;
+	constant_nodes.push_back(n);
+}
+
+/* Remove the nodes that calculate_constant_node() has already calculated the output for, and
+ * then the nodes and constants that were used only by them. */
+void Graph::remove_constant_nodes(void)
+{
+	std::vector<Node*> to_remove(constant_nodes.rbegin(), constant_nodes.rend());
+	auto is_unused = [](const Tensor* t) { return t->consumers.empty() && !t->isIO && !t->isRecursive; };
+
+	while (!to_remove.empty()) {
+		Node* n = to_remove.back();
+		to_remove.pop_back();
+		if (std::erase(nodes, n) == 0)
+			continue; // removed already
+		LOG(DEBUG) << "Removing node " << n->onnx_name << ": the output is constant or not used" << std::endl;
+
+		for (unsigned i = 0; i < n->get_number_of_outputs(); i++) {
+			Tensor* t = n->get_output_tensor(i);
+			t->producer = nullptr;
+			if (is_unused(t))
+				std::erase(tensors, t);
+		}
+		for (unsigned i = 0; i < n->get_number_of_inputs(); i++) {
+			Tensor* t = n->get_input_tensor(i);
+			std::erase(t->consumers, n);
+			if (t->name == "" || !is_unused(t))
+				continue;
+			Node* producer = t->producer;
+			if (producer == nullptr) {
+				std::erase(tensors, t);
+				continue;
+			}
+			bool all_unused = true;
+			for (unsigned o = 0; o < producer->get_number_of_outputs(); o++)
+				all_unused &= is_unused(producer->get_output_tensor(o));
+			if (all_unused)
+				to_remove.push_back(producer);
+		}
+	}
+	constant_nodes.clear();
+}
+
 void Graph::resolveGraphNodes(onnx::GraphProto& onnx_graph)
 {
 	/* A vast majority of ONNX graphs in the wild list their
@@ -558,6 +645,7 @@ bool Graph::tryResolveNode(onnx::NodeProto& onnx_node)
 	// Configure Node internals, and populate its outputs vector.
 	LOG(TRACE) << "Resolving node" << std::endl;
 	n->resolve();
+	calculate_constant_node(onnx_node, n);
 
 	// Add the output tensors the resolve() generated to the graph's list of tensors.
 	// Name the generated output tensors according to how they are named in
@@ -659,6 +747,7 @@ int64_t Graph::onnx_ir_version(void)
 #include "nodes/qlinearaveragepool.h"
 #include "nodes/qlinearconv.h"
 #include "nodes/qlinearelementwise.h"
+#include "nodes/qlinearglobalaveragepool.h"
 #include "nodes/qlinearmatmul.h"
 #include "nodes/qlinearsoftmax.h"
 #include "nodes/quantizelinear.h"
@@ -761,6 +850,7 @@ Node* Graph::createNode(const onnx::NodeProto& onnx_node)
 	if (opName == "QLinearConv") return new QLinearConv;
 	if (opName == "QGemm") return new QGemm;
 	if (opName == "QLinearAveragePool") return new QLinearAveragePool;
+	if (opName == "QLinearGlobalAveragePool") return new QLinearGlobalAveragePool;
 	if (opName == "QLinearMatMul") return new QLinearMatMul;
 	if (opName == "QLinearMul") return new QLinearElementwise("QLinearMul");
 	if (opName == "QLinearSoftmax") return new QLinearSoftmax;
